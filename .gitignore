@@ -1,0 +1,14 @@
+# build products and anything local to one machine
+/build/
+*.ko
+*.o
+*.dtb
+*.dtbo
+*.pkg.tar.*
+*.log
+# never commit firmware or captures
+*.bin
+*.mbn
+*.sys
+*.wim
+/private/
