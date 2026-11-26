@@ -1,0 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: fidecastro <18445184+fidecastro@users.noreply.github.com>
+Date: Thu, 26 Nov 2026 16:34:02 -0500
+Subject: [PATCH] arm64: dts: qcom: romulus15: describe the rear USB4 DP AUX
+ registers
+
+Controller 0 in the 8380 filter pairs PHY 0xfd5000 with the 0xcc-byte
+DP AUX register block at 0xfe4000. Describe it as the second region of
+the rear combo PHY. Keep its native 0x4000-byte PHY resource first.
+
+Assisted-by: OpenAI Codex
+---
+ arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus15.dts | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus15.dts b/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus15.dts
+index 394ec49c5..14146e242 100644
+--- a/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus15.dts
++++ b/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus15.dts
+@@ -13,6 +13,9 @@ / {
+ };
+ 
+ &usb_1_ss0_qmpphy {
++	reg = <0x0 0x00fd5000 0x0 0x4000>,
++	      <0x0 0x00fe4000 0x0 0xcc>;
++	reg-names = "phy", "usb4-dp-aux";
+ 	qcom,usb4-rx-eq = <0x6f>;
+ 
+ 	clocks = <&gcc GCC_USB3_PRIM_PHY_AUX_CLK>,
+-- 
+2.56.1
+
