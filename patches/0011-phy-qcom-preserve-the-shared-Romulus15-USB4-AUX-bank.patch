@@ -1,0 +1,249 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Felipe Infante de Castro <18445184+fidecastro@users.noreply.github.com>
+Date: Thu, 26 Nov 2026 18:22:46 -0500
+Subject: [PATCH] phy: qcom: preserve the shared Romulus15 USB4 AUX bank
+
+Port 1 programs an additional AUX bank which is port 0's primary bank.
+Serialize the staged USB4 users across init/exit and restore the shared
+words while the PHY still holds its clocks, including failed starts.
+
+--- a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
++++ b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
+@@ -2868,6 +2868,8 @@
+ 	u32 usb4_rx_eq;
+ 	enum x1_phy_phase x1_phase;
+ 	bool x1_clamp_was_set;
++	bool x1_aux_saved;
++	u32 x1_aux_mode, x1_aux_cfg1;
+
+ 	struct clk_fixed_rate pipe_clk_fixed;
+ 	struct clk_hw dp_link_hw;
+@@ -5348,8 +5350,10 @@
+ 	.owner		= THIS_MODULE,
+ };
+
++static atomic_t romulus_aux_claimed = ATOMIC_INIT(0);
++
+ /*
+- * The rear Romulus15 port uses X1 router firmware. Keep the native drivers
++ * The Romulus15 ports use X1 router firmware. Keep the native drivers
+  * excluded and hold provider power across the gap between init and power_on.
+  * The host uploads firmware and writes the DROM during this interval.
+  */
+@@ -5369,9 +5373,12 @@
+ 	    qmp->usb4_rx_eq > 0xff || cfg->num_resets != 2)
+ 		return -EINVAL;
+
++	/* The port-1 secondary AUX block is also the port-0 primary block. */
++	if (atomic_cmpxchg(&romulus_aux_claimed, 0, 1))
++		return -EBUSY;
+ 	ret = pm_runtime_resume_and_get(qmp->dev);
+ 	if (ret < 0)
+-		return ret;
++		goto release_aux;
+ 	ret = regulator_bulk_enable(cfg->num_vregs, qmp->vregs);
+ 	if (ret)
+ 		goto put_pm;
+@@ -5420,6 +5427,8 @@
+ 	regulator_bulk_disable(cfg->num_vregs, qmp->vregs);
+ put_pm:
+ 	pm_runtime_put(qmp->dev);
++release_aux:
++	atomic_set(&romulus_aux_claimed, 0);
+ 	return ret;
+ }
+
+@@ -5457,19 +5466,40 @@
+
+ 	qmp_combo_program_common(qmp, USB4_MODE);
+ 	qmp->com_powered_on = true;
++	if (qmp->usb4_dp_aux2) {
++		qmp->x1_aux_mode = readl(qmp->usb4_dp_aux2 + QMP_USB4_DP_AUX_MODE);
++		qmp->x1_aux_cfg1 = readl(qmp->usb4_dp_aux2 + QMP_USB4_DP_AUX_CFG1);
++		if (qmp->x1_aux_mode == U32_MAX || qmp->x1_aux_cfg1 == U32_MAX) {
++			ret = -EIO;
++			goto stop_phy;
++		}
++		qmp->x1_aux_saved = true;
++	}
++	/* Surface port 1 programs its own AUX first, then the shared block. */
+ 	writel(0, qmp->usb4_dp_aux + QMP_USB4_DP_AUX_MODE);
+ 	writel(QMP_USB4_DP_AUX_CFG1_VAL, qmp->usb4_dp_aux + QMP_USB4_DP_AUX_CFG1);
++	if (qmp->usb4_dp_aux2) {
++		writel(0, qmp->usb4_dp_aux2 + QMP_USB4_DP_AUX_MODE);
++		writel(QMP_USB4_DP_AUX_CFG1_VAL, qmp->usb4_dp_aux2 + QMP_USB4_DP_AUX_CFG1);
++		if (readl(qmp->usb4_dp_aux2 + QMP_USB4_DP_AUX_MODE) ||
++		    (readl(qmp->usb4_dp_aux2 + QMP_USB4_DP_AUX_CFG1) & 0xff) != QMP_USB4_DP_AUX_CFG1_VAL) {
++			ret = -EIO;
++			goto stop_phy;
++		}
++	}
+ 	writel(SW_RESET, qmp->com + QPHY_V3_DP_COM_SW_RESET);
+ 	writel(SW_RESET, qmp->pcs + qmp->cfg->regs[QPHY_SW_RESET]);
+
+ 	ret = qmp_combo_usb_power_on(phy);
+-	if (ret) {
+-		qmp_combo_usb_power_off(phy);
+-		qmp->x1_phase = X1_PHY_FAILED;
+-		return ret;
+-	}
++	if (ret)
++		goto stop_phy;
+ 	qmp->x1_phase = X1_PHY_POWERED;
+ 	return 0;
++
++stop_phy:
++	qmp_combo_usb_power_off(phy);
++	qmp->x1_phase = X1_PHY_FAILED;
++	return ret;
+ }
+
+ static int qmp_combo_x1_usb4_power_off(struct phy *phy)
+@@ -5495,6 +5525,14 @@
+ 		return -EBUSY;
+ 	if (qmp->x1_phase == X1_PHY_IDLE)
+ 		return -EINVAL;
++	if (qmp->x1_aux_saved) {
++		writel(qmp->x1_aux_cfg1, qmp->usb4_dp_aux2 + QMP_USB4_DP_AUX_CFG1);
++		writel(qmp->x1_aux_mode, qmp->usb4_dp_aux2 + QMP_USB4_DP_AUX_MODE);
++		if (readl(qmp->usb4_dp_aux2 + QMP_USB4_DP_AUX_MODE) != qmp->x1_aux_mode ||
++		    readl(qmp->usb4_dp_aux2 + QMP_USB4_DP_AUX_CFG1) != qmp->x1_aux_cfg1)
++			return -EIO;
++		qmp->x1_aux_saved = false;
++	}
+ 	if (qmp->com_powered_on && cfg->regs[QPHY_USB4_AON_TOGGLE_ENABLE])
+ 		qphy_setbits(qmp->pcs_aon, cfg->regs[QPHY_USB4_AON_TOGGLE_ENABLE], 1);
+
+@@ -5514,6 +5552,7 @@
+ 	qmp->typec_mode_pending = false;
+ 	qmp->x1_phase = X1_PHY_IDLE;
+ 	pm_runtime_put(qmp->dev);
++	atomic_set(&romulus_aux_claimed, 0);
+ 	return 0;
+ }
+
+Assisted-by: OpenAI Codex
+---
+ drivers/phy/qualcomm/phy-qcom-qmp-combo.c | 53 ++++++++++++++++++++---
+ 1 file changed, 46 insertions(+), 7 deletions(-)
+
+diff --git a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
+index a890e7447..02d695c30 100644
+--- a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
++++ b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
+@@ -2868,6 +2868,8 @@ struct qmp_combo {
+ 	u32 usb4_rx_eq;
+ 	enum x1_phy_phase x1_phase;
+ 	bool x1_clamp_was_set;
++	bool x1_aux_saved;
++	u32 x1_aux_mode, x1_aux_cfg1;
+ 
+ 	struct clk_fixed_rate pipe_clk_fixed;
+ 	struct clk_hw dp_link_hw;
+@@ -5348,8 +5350,10 @@ static const struct phy_ops qmp_combo_usb_phy_ops = {
+ 	.owner		= THIS_MODULE,
+ };
+ 
++static atomic_t romulus_aux_claimed = ATOMIC_INIT(0);
++
+ /*
+- * The rear Romulus15 port uses X1 router firmware. Keep the native drivers
++ * The Romulus15 ports use X1 router firmware. Keep the native drivers
+  * excluded and hold provider power across the gap between init and power_on.
+  * The host uploads firmware and writes the DROM during this interval.
+  */
+@@ -5369,9 +5373,12 @@ static int qmp_combo_x1_usb4_init(struct phy *phy)
+ 	    qmp->usb4_rx_eq > 0xff || cfg->num_resets != 2)
+ 		return -EINVAL;
+ 
++	/* The port-1 secondary AUX block is also the port-0 primary block. */
++	if (atomic_cmpxchg(&romulus_aux_claimed, 0, 1))
++		return -EBUSY;
+ 	ret = pm_runtime_resume_and_get(qmp->dev);
+ 	if (ret < 0)
+-		return ret;
++		goto release_aux;
+ 	ret = regulator_bulk_enable(cfg->num_vregs, qmp->vregs);
+ 	if (ret)
+ 		goto put_pm;
+@@ -5420,6 +5427,8 @@ static int qmp_combo_x1_usb4_init(struct phy *phy)
+ 	regulator_bulk_disable(cfg->num_vregs, qmp->vregs);
+ put_pm:
+ 	pm_runtime_put(qmp->dev);
++release_aux:
++	atomic_set(&romulus_aux_claimed, 0);
+ 	return ret;
+ }
+ 
+@@ -5457,19 +5466,40 @@ static int qmp_combo_x1_usb4_power_on(struct phy *phy)
+ 
+ 	qmp_combo_program_common(qmp, USB4_MODE);
+ 	qmp->com_powered_on = true;
++	if (qmp->usb4_dp_aux2) {
++		qmp->x1_aux_mode = readl(qmp->usb4_dp_aux2 + QMP_USB4_DP_AUX_MODE);
++		qmp->x1_aux_cfg1 = readl(qmp->usb4_dp_aux2 + QMP_USB4_DP_AUX_CFG1);
++		if (qmp->x1_aux_mode == U32_MAX || qmp->x1_aux_cfg1 == U32_MAX) {
++			ret = -EIO;
++			goto stop_phy;
++		}
++		qmp->x1_aux_saved = true;
++	}
++	/* Surface port 1 programs its own AUX first, then the shared block. */
+ 	writel(0, qmp->usb4_dp_aux + QMP_USB4_DP_AUX_MODE);
+ 	writel(QMP_USB4_DP_AUX_CFG1_VAL, qmp->usb4_dp_aux + QMP_USB4_DP_AUX_CFG1);
++	if (qmp->usb4_dp_aux2) {
++		writel(0, qmp->usb4_dp_aux2 + QMP_USB4_DP_AUX_MODE);
++		writel(QMP_USB4_DP_AUX_CFG1_VAL, qmp->usb4_dp_aux2 + QMP_USB4_DP_AUX_CFG1);
++		if (readl(qmp->usb4_dp_aux2 + QMP_USB4_DP_AUX_MODE) ||
++		    (readl(qmp->usb4_dp_aux2 + QMP_USB4_DP_AUX_CFG1) & 0xff) != QMP_USB4_DP_AUX_CFG1_VAL) {
++			ret = -EIO;
++			goto stop_phy;
++		}
++	}
+ 	writel(SW_RESET, qmp->com + QPHY_V3_DP_COM_SW_RESET);
+ 	writel(SW_RESET, qmp->pcs + qmp->cfg->regs[QPHY_SW_RESET]);
+ 
+ 	ret = qmp_combo_usb_power_on(phy);
+-	if (ret) {
+-		qmp_combo_usb_power_off(phy);
+-		qmp->x1_phase = X1_PHY_FAILED;
+-		return ret;
+-	}
++	if (ret)
++		goto stop_phy;
+ 	qmp->x1_phase = X1_PHY_POWERED;
+ 	return 0;
++
++stop_phy:
++	qmp_combo_usb_power_off(phy);
++	qmp->x1_phase = X1_PHY_FAILED;
++	return ret;
+ }
+ 
+ static int qmp_combo_x1_usb4_power_off(struct phy *phy)
+@@ -5495,6 +5525,14 @@ static int qmp_combo_x1_usb4_exit(struct phy *phy)
+ 		return -EBUSY;
+ 	if (qmp->x1_phase == X1_PHY_IDLE)
+ 		return -EINVAL;
++	if (qmp->x1_aux_saved) {
++		writel(qmp->x1_aux_cfg1, qmp->usb4_dp_aux2 + QMP_USB4_DP_AUX_CFG1);
++		writel(qmp->x1_aux_mode, qmp->usb4_dp_aux2 + QMP_USB4_DP_AUX_MODE);
++		if (readl(qmp->usb4_dp_aux2 + QMP_USB4_DP_AUX_MODE) != qmp->x1_aux_mode ||
++		    readl(qmp->usb4_dp_aux2 + QMP_USB4_DP_AUX_CFG1) != qmp->x1_aux_cfg1)
++			return -EIO;
++		qmp->x1_aux_saved = false;
++	}
+ 	if (qmp->com_powered_on && cfg->regs[QPHY_USB4_AON_TOGGLE_ENABLE])
+ 		qphy_setbits(qmp->pcs_aon, cfg->regs[QPHY_USB4_AON_TOGGLE_ENABLE], 1);
+ 
+@@ -5514,6 +5552,7 @@ static int qmp_combo_x1_usb4_exit(struct phy *phy)
+ 	qmp->typec_mode_pending = false;
+ 	qmp->x1_phase = X1_PHY_IDLE;
+ 	pm_runtime_put(qmp->dev);
++	atomic_set(&romulus_aux_claimed, 0);
+ 	return 0;
+ }
+ 
+-- 
+2.56.1
+

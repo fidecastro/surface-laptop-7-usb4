@@ -23,6 +23,8 @@ kernel fork and not a separate driver.
 
 ## Status
 
+**The code in this repository builds and has not yet run on hardware.**
+
 Shown on hardware with test modules that program the routers directly (not
 with the code in this repository):
 
@@ -30,15 +32,50 @@ with the code in this repository):
 - Both ports carry a two-way PCIe tunnel at EL1; the root port reaches L0.
 - Linux's PCI core enumerates the dock's switch and a Radeon Pro WX 2100 and
   assigns its BARs, including the 256 MiB BAR above 4 GiB.
-- Memory-mapped reads from the card return real register contents.
+- Memory-mapped reads from the card return real register contents, and one
+  legacy interrupt from it was delivered and acknowledged.
 
-Not done: a registered Thunderbolt domain, hot unplug, interrupts from the
-card, DMA, a GPU driver, suspend.
+What the patch series adds, on Omarchy's kernel at the commit in
+`patches/BASE`:
 
-First milestone for this repository: with the dock on the hinge-side port,
-the normal Linux USB4 stack discovers it, the PCI core enumerates both Radeon
-functions, and the card's HD Audio header reads `0x01005001`, with no test
-runner involved. Then the same on the trackpad-side port.
+| Patches | What |
+| --- | --- |
+| 0001–0011 | USB4 mode of the X1E combo PHY: Qualcomm's posted tables, the Surface's RX tuning and AUX blocks, and a staged start |
+| 0012–0014 | Clock controller: the router clock sources as muxes, and the reset and mux operations the start-up needs |
+| 0015–0016 | Host router driver: the X1E start-up sequence and `qcom,x1e80100-usb4` |
+| 0017 | PS8830 retimer: USB4 allowed on a board that enables a router |
+| 0018–0019 | Tunnelled PCIe: `qcom,x1e80100-pcie-usb4` and an enumeration-only mode for machines with no IOMMU |
+| 0020 | Device tree for the Surface Laptop 7 (15 inch): both routers, both PCIe roots, the sideband pads |
+
+Known limits of this first version:
+
+- The port's USB controller is unbound while its router runs, so a dock's
+  USB ports do not work.
+- PCIe tunnelling only; no DisplayPort tunnelling.
+- The router is stopped for system sleep and started again afterwards.
+- Only one port can run its router at a time.
+- With no IOMMU (see below) the tunnelled root complex starts only when
+  asked to, and no driver binds to a device behind it by itself.
+
+First milestone: with the dock on the hinge-side port, the normal Linux USB4
+stack discovers it, the PCI core enumerates both Radeon functions, and the
+card's HD Audio header reads `0x01005001`, with no test runner involved. Then
+the same on the trackpad-side port. The procedure is in
+[`tests/first-milestone.md`](tests/first-milestone.md).
+
+## Building and installing
+
+```
+scripts/build-test-kernel <omarchy-pkgs checkout> <work dir>
+sudo scripts/install-test-kernel <work dir>/out <router firmware>
+```
+
+The first builds Omarchy's kernel recipe under the package name
+`linux-omarchy-sl7usb4` with the series applied. The second installs it next
+to the stock kernel and adds one boot menu entry, "Surface Laptop 7 USB4
+driver test", which uses this repository's device tree. Nothing about the
+stock kernel or its entries changes; `install-test-kernel --remove` takes the
+entry out again.
 
 ## Two things to know
 

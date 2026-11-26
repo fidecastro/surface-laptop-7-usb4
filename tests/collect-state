@@ -1,0 +1,47 @@
+#!/bin/bash
+
+# Print the state the first-milestone checks look at. Reads only; run as root
+# so that the kernel log and PCI capabilities are complete. Leaves out the
+# Thunderbolt unique IDs, which are derived from the SoC serial number.
+#
+# Usage: collect-state [label] > file
+
+set -u
+echo "== $(date -u +%FT%TZ) ${1:-}"
+uname -r
+tr ' ' '\n' </proc/cmdline | grep -E 'dyndbg|usb4|iommu' | tr '\n' ' '; echo
+echo "allow_uncontained: $(cat /sys/module/pcie_qcom_usb4/parameters/allow_uncontained 2>&1)"
+
+echo "== platform devices"
+for d in /sys/bus/platform/devices/*usb4* /sys/bus/platform/devices/a600000.usb \
+         /sys/bus/platform/devices/a800000.usb /sys/bus/platform/devices/*.pcie; do
+  [[ -e $d ]] || continue
+  drv=$(readlink "$d/driver" 2>/dev/null); echo "$(basename "$d"): ${drv##*/}"
+done
+
+echo "== thunderbolt"
+for d in /sys/bus/thunderbolt/devices/*; do
+  [[ -e $d ]] || continue
+  line=$(basename "$d")
+  for a in vendor_name device_name authorized generation rx_speed tx_speed security iommu_dma_protection; do
+    [[ -r $d/$a ]] && line+=" $a=$(cat "$d/$a" 2>/dev/null)"
+  done
+  echo "$line"
+done
+
+echo "== pci (tunnelled domains 0000 and 0001)"
+for dom in 0000 0001; do
+  for d in /sys/bus/pci/devices/$dom:*; do
+    [[ -e $d ]] || continue
+    bdf=$(basename "$d")
+    cmd=$(setpci -s "$bdf" COMMAND 2>/dev/null)
+    drv=$(readlink "$d/driver" 2>/dev/null)
+    echo "$bdf $(cat "$d/vendor"):$(cat "$d/device") class=$(cat "$d/class") cmd=$cmd" \
+         "busmaster=$(( (0x${cmd:-0} >> 2) & 1 )) driver=${drv##*/}" \
+         "override=$(cat "$d/driver_override" 2>/dev/null) irq=$(cat "$d/irq" 2>/dev/null)"
+  done
+  lspci -D -vv -s "$dom:" 2>/dev/null | grep -E '^[0-9a-f]{4}:|LnkSta:|Interrupt:|Region|Memory behind|Prefetchable memory'
+done
+
+echo "== kernel log"
+dmesg | grep -iE 'usb4|thunderbolt|qcom-pcie-usb4|pcie-usb4|ps883x|pci(_bus)? 000[01]:|pcieport 000[01]:|a[68]00000\.usb|qmp-combo' | tail -n 400

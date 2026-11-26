@@ -1,0 +1,191 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Felipe Infante de Castro <18445184+fidecastro@users.noreply.github.com>
+Date: Thu, 26 Nov 2026 18:36:15 -0500
+Subject: [PATCH] thunderbolt: qcom: tunnel PCIe from an X1E80100 router
+
+Create the root complex from a qcom,x1e80100-pcie-usb4 child node. The
+router's tunnel event registers have not been used on X1E80100 and its
+tunnelled PCIe power domain is off until the root complex switches it
+on, so wait a fixed time for the connection manager's paths instead of
+reading them, and do not require the router to hold that domain.
+
+Also leave the MCU event interrupt unrequested there, since it is never
+enabled, and return the sideband pads to an optional "idle" pin state
+when a router stops.
+
+Assisted-by: Claude Fable 5.2
+---
+ drivers/thunderbolt/qcom-usb4-host.c | 25 ++++++++++++++++++-----
+ drivers/thunderbolt/qcom-usb4-pcie.c | 30 ++++++++++++++++++++++++----
+ drivers/thunderbolt/qcom-usb4-pcie.h |  5 ++++-
+ 3 files changed, 50 insertions(+), 10 deletions(-)
+
+diff --git a/drivers/thunderbolt/qcom-usb4-host.c b/drivers/thunderbolt/qcom-usb4-host.c
+index 3d6f099e4..68027766a 100644
+--- a/drivers/thunderbolt/qcom-usb4-host.c
++++ b/drivers/thunderbolt/qcom-usb4-host.c
+@@ -245,6 +245,7 @@ struct qcom_usb4_host {
+ 	struct reset_control *dp_reset;
+ 	struct pinctrl *pinctrl;
+ 	struct pinctrl_state *pins[QCOM_USB4_PIN_COUNT];
++	struct pinctrl_state *pins_idle;
+ 	struct regmap *tcsr;
+ 	struct phy *phy;
+ 	/* The power domains of a router with more than one, else NULL. */
+@@ -959,6 +960,11 @@ static void qcom_usb4_host_stop_hardware(struct qcom_usb4_host *host)
+ 		if (ret)
+ 			dev_warn(host->dev, "router reset assert at stop failed: %d\n", ret);
+ 	}
++	if (host->pins_idle && host->start_state.phase != QCOM_USB4_START_NEW) {
++		ret = pinctrl_select_state(host->pinctrl, host->pins_idle);
++		if (ret)
++			dev_warn(host->dev, "sideband pads not returned to idle: %d\n", ret);
++	}
+ 	/*
+ 	 * Nothing is left running; a repeated stop has nothing to undo. A
+ 	 * failed X1E80100 start is undone as far as a completed one.
+@@ -1052,9 +1058,12 @@ static int qcom_usb4_host_get_resources(struct qcom_usb4_host *host)
+ 	host->nhi_irq = platform_get_irq_byname(pdev, "nhi");
+ 	if (host->nhi_irq < 0)
+ 		return host->nhi_irq;
+-	host->mcu_irq = platform_get_irq_byname(pdev, "mcu");
+-	if (host->mcu_irq < 0)
+-		return host->mcu_irq;
++	/* Not used on X1E80100, where the MCU event interrupt stays off. */
++	if (!host->soc->x1e80100) {
++		host->mcu_irq = platform_get_irq_byname(pdev, "mcu");
++		if (host->mcu_irq < 0)
++			return host->mcu_irq;
++	}
+ 
+ 	host->num_clks = devm_clk_bulk_get_all(dev, &host->clks);
+ 	if (host->num_clks <= 0)
+@@ -1088,6 +1097,10 @@ static int qcom_usb4_host_get_resources(struct qcom_usb4_host *host)
+ 			return dev_err_probe(dev, PTR_ERR(host->pins[i]),
+ 					     "pinctrl state %s\n", qcom_usb4_pin_names[i]);
+ 	}
++	/* Optional: what the sideband pads go back to when the router stops. */
++	host->pins_idle = pinctrl_lookup_state(host->pinctrl, "stopped");
++	if (IS_ERR(host->pins_idle))
++		host->pins_idle = NULL;
+ 
+ 	host->tcsr = syscon_regmap_lookup_by_phandle(dev->of_node, "qcom,tcsr");
+ 	if (IS_ERR(host->tcsr))
+@@ -2030,7 +2043,8 @@ static int qcom_usb4_host_probe(struct platform_device *pdev)
+ 				  host->desc->layout == QCOM_USB4_MCU_V2,
+ 				  host->pds &&
+ 				  of_property_match_string(dev->of_node, "power-domain-names",
+-							   "pcie-tunnel") >= 0);
++							   "pcie-tunnel") >= 0,
++				  host->soc->x1e80100);
+ 	if (ret)
+ 		return dev_err_probe(dev, ret, "tunnelled PCIe root complex\n");
+ 	ret = qcom_usb4_host_link_controller(host);
+@@ -2081,7 +2095,8 @@ static int qcom_usb4_host_probe(struct platform_device *pdev)
+ 		host->fw->size, host->serial);
+ 
+ 	/* Not suspended: the router is halted and warm-started in the noirq phase. */
+-	ret = devm_request_threaded_irq(dev, host->mcu_irq, NULL, qcom_usb4_host_mcu_irq,
++	ret = host->soc->x1e80100 ? 0 :
++	      devm_request_threaded_irq(dev, host->mcu_irq, NULL, qcom_usb4_host_mcu_irq,
+ 					IRQF_ONESHOT | IRQF_NO_SUSPEND, "qcom-usb4-mcu", host);
+ 	if (ret) {
+ 		dev_err(dev, "MCU interrupt request failed: %d\n", ret);
+diff --git a/drivers/thunderbolt/qcom-usb4-pcie.c b/drivers/thunderbolt/qcom-usb4-pcie.c
+index 4706843ab..a62054d70 100644
+--- a/drivers/thunderbolt/qcom-usb4-pcie.c
++++ b/drivers/thunderbolt/qcom-usb4-pcie.c
+@@ -66,6 +66,8 @@
+ 
+ #define QCOM_USB4_PCIE_PIPE_SETTLE_US	5000
+ #define QCOM_USB4_PCIE_TUNNEL_WAIT_MS	500
++/* Without a report from the router: time for the connection manager's paths. */
++#define QCOM_USB4_PCIE_TUNNEL_SETTLE_MS	100
+ #define QCOM_USB4_PCIE_START_ATTEMPTS	3
+ #define QCOM_USB4_PCIE_RETRY_MS		1000
+ 
+@@ -181,6 +183,17 @@ static bool qcom_usb4_pcie_wait_tunnel(struct qcom_usb4_pcie *pcie)
+ {
+ 	unsigned long timeout = jiffies + msecs_to_jiffies(QCOM_USB4_PCIE_TUNNEL_WAIT_MS);
+ 
++	/*
++	 * The event registers have not been used on an X1E80100 router, and
++	 * its tunnelled PCIe power domain is off until the root complex
++	 * powers it. Give the connection manager time to set up the paths
++	 * instead; a root complex that starts too early is started again.
++	 */
++	if (pcie->no_events) {
++		msleep(QCOM_USB4_PCIE_TUNNEL_SETTLE_MS);
++		return qcom_usb4_pcie_wanted(pcie) && !qcom_usb4_pcie_asleep(pcie);
++	}
++
+ 	for (;;) {
+ 		if (!qcom_usb4_pcie_wanted(pcie) || qcom_usb4_pcie_asleep(pcie))
+ 			return false;
+@@ -221,7 +234,7 @@ static void qcom_usb4_pcie_work(struct work_struct *work)
+ 		pcie->attempts = 0;
+ 		pcie->lost = false;
+ 		/* The router's registers are gone with a router that stopped. */
+-		if (READ_ONCE(pcie->running))
++		if (READ_ONCE(pcie->running) && !pcie->no_events)
+ 			writel(QCOM_USB4_PCIE_EVENT_ALL,
+ 			       pcie->router + QCOM_USB4_PCIE_EVENT_CLEAR);
+ 		goto out;
+@@ -441,23 +454,32 @@ static void qcom_usb4_pcie_unregister_nb(void *nb)
+  * tunnelled.
+  */
+ int qcom_usb4_pcie_init(struct qcom_usb4_pcie *pcie, struct device *dev,
+-			void __iomem *router, bool v2, bool domain_held)
++			void __iomem *router, bool v2, bool domain_held,
++			bool x1e80100)
+ {
+ 	int ret;
+ 
+ 	pcie->dev = dev;
+ 	pcie->router = router;
+ 	pcie->v2 = v2;
++	pcie->no_events = x1e80100;
+ 	mutex_init(&pcie->lock);
+ 	spin_lock_init(&pcie->state_lock);
+ 	INIT_DELAYED_WORK(&pcie->work, qcom_usb4_pcie_work);
+ 
+-	pcie->np = of_get_compatible_child(dev->of_node, "qcom,glymur-pcie-usb4");
++	pcie->np = of_get_compatible_child(dev->of_node,
++					   x1e80100 ? "qcom,x1e80100-pcie-usb4" :
++						      "qcom,glymur-pcie-usb4");
+ 	if (pcie->np && !of_device_is_available(pcie->np)) {
+ 		of_node_put(pcie->np);
+ 		pcie->np = NULL;
+ 	}
+-	if (pcie->np && !domain_held) {
++	/*
++	 * Not for X1E80100: the pipe hold and PERST# were used there with the
++	 * domain switched on by the root complex itself, which it is whenever
++	 * its driver uses these resets.
++	 */
++	if (pcie->np && !domain_held && !x1e80100) {
+ 		dev_warn(dev, "no PCIe tunnel power domain: PCIe is not tunnelled\n");
+ 		of_node_put(pcie->np);
+ 		pcie->np = NULL;
+diff --git a/drivers/thunderbolt/qcom-usb4-pcie.h b/drivers/thunderbolt/qcom-usb4-pcie.h
+index f230c19d8..979368e70 100644
+--- a/drivers/thunderbolt/qcom-usb4-pcie.h
++++ b/drivers/thunderbolt/qcom-usb4-pcie.h
+@@ -56,10 +56,13 @@ struct qcom_usb4_pcie {
+ 	bool running;
+ 	bool halted;
+ 	bool asleep;
++	/* X1E80100: no tunnel event registers, see qcom_usb4_pcie_wait_tunnel(). */
++	bool no_events;
+ };
+ 
+ int qcom_usb4_pcie_init(struct qcom_usb4_pcie *pcie, struct device *dev,
+-			void __iomem *router, bool v2, bool domain_held);
++			void __iomem *router, bool v2, bool domain_held,
++			bool x1e80100);
+ void qcom_usb4_pcie_router_started(struct qcom_usb4_pcie *pcie);
+ void qcom_usb4_pcie_router_stopping(struct qcom_usb4_pcie *pcie);
+ void qcom_usb4_pcie_tunnel_get(struct qcom_usb4_pcie *pcie);
+-- 
+2.56.1
+

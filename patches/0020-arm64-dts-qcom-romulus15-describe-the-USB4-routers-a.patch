@@ -1,0 +1,563 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Felipe Infante de Castro <18445184+fidecastro@users.noreply.github.com>
+Date: Thu, 26 Nov 2026 18:39:28 -0500
+Subject: [PATCH] arm64: dts: qcom: romulus15: describe the USB4 routers and
+ their PCIe roots
+
+Add both USB4 host routers of the Surface Laptop 7 (15 inch), the root
+complexes they tunnel PCIe into, the sideband pads, and the second
+port's USB4 PHY resources. The Type-C connector ports get a second
+endpoint so that the routers are told of a USB4 partner, and the USB
+controllers name the router that takes over their port.
+
+Addresses, interrupts, windows and stream IDs are those of the ACPI
+tables; the pad settings and clock order are those the routers were
+started with on this machine. The link-down interrupt of the first
+root complex is the one Qualcomm gave for X1E80100; the second one's is
+not known and is left out.
+
+The root complexes have no iommu-map, because the firmware enters the
+OS at EL1 and keeps the PCIe SMMU. Their driver therefore starts them
+only with its allow_uncontained parameter.
+
+Enabling the routers also lets the PS8830 retimers enter USB4, so a
+USB4 partner no longer falls back to USB3 and DisplayPort.
+
+Assisted-by: OpenAI Codex
+Assisted-by: Claude Fable 5.2
+---
+ .../dts/qcom/x1e80100-microsoft-romulus.dtsi  |  14 +-
+ .../dts/qcom/x1e80100-microsoft-romulus15.dts | 477 ++++++++++++++++++
+ 2 files changed, 487 insertions(+), 4 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus.dtsi b/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus.dtsi
+index 0eee89005..1088400f2 100644
+--- a/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus.dtsi
++++ b/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus.dtsi
+@@ -120,10 +120,13 @@ pmic_glink_ss0_hs_in: endpoint {
+ 					};
+ 				};
+ 
+-				port@1 {
++				pmic_glink_ss0_ss: port@1 {
+ 					reg = <1>;
++					#address-cells = <1>;
++					#size-cells = <0>;
+ 
+-					pmic_glink_ss0_ss_in: endpoint {
++					pmic_glink_ss0_ss_in: endpoint@0 {
++						reg = <0>;
+ 						remote-endpoint = <&retimer_ss0_ss_out>;
+ 					};
+ 				};
+@@ -157,10 +160,13 @@ pmic_glink_ss1_hs_in: endpoint {
+ 					};
+ 				};
+ 
+-				port@1 {
++				pmic_glink_ss1_ss: port@1 {
+ 					reg = <1>;
++					#address-cells = <1>;
++					#size-cells = <0>;
+ 
+-					pmic_glink_ss1_ss_in: endpoint {
++					pmic_glink_ss1_ss_in: endpoint@0 {
++						reg = <0>;
+ 						remote-endpoint = <&retimer_ss1_ss_out>;
+ 					};
+ 				};
+diff --git a/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus15.dts b/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus15.dts
+index 14146e242..6960dfdfd 100644
+--- a/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus15.dts
++++ b/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus15.dts
+@@ -5,6 +5,8 @@
+ 
+ /dts-v1/;
+ 
++#include <dt-bindings/reset/qcom,glymur-usb4.h>
++
+ #include "x1e80100-microsoft-romulus.dtsi"
+ 
+ / {
+@@ -25,3 +27,478 @@ &usb_1_ss0_qmpphy {
+ 		 <&gcc GCC_USB4_0_PHY_P2RR2P_PIPE_CLK>;
+ 	clock-names = "aux", "ref", "com_aux", "usb3_pipe", "p2rr2p_pipe";
+ };
++
++&usb_1_ss1_qmpphy {
++	/* This port programs its own DP AUX block, then the one of port 0. */
++	reg = <0x0 0x00fda000 0x0 0x4000>,
++	      <0x0 0x00fe3000 0x0 0xcc>,
++	      <0x0 0x00fe4000 0x0 0xcc>;
++	reg-names = "phy", "usb4-dp-aux", "usb4-dp-aux2";
++	qcom,usb4-rx-eq = <0x6f>;
++
++	clocks = <&gcc GCC_USB3_SEC_PHY_AUX_CLK>,
++		 <&tcsr TCSR_USB4_1_CLKREF_EN>,
++		 <&gcc GCC_USB3_SEC_PHY_COM_AUX_CLK>,
++		 <&gcc GCC_USB3_SEC_PHY_PIPE_CLK>,
++		 <&gcc GCC_USB4_1_PHY_P2RR2P_PIPE_CLK>;
++	clock-names = "aux", "ref", "com_aux", "usb3_pipe", "p2rr2p_pipe";
++};
++
++/* The USB controllers whose ports the routers take over. */
++&usb_1_ss0 {
++	usb4-host-interface = <&usb4_0>;
++};
++
++&usb_1_ss1 {
++	usb4-host-interface = <&usb4_1>;
++};
++
++/* The Type-C driver tells the routers of a USB4 partner as well. */
++&pmic_glink_ss0_ss {
++	pmic_glink_ss0_usb4_in: endpoint@1 {
++		reg = <1>;
++		remote-endpoint = <&usb4_0_typec_out>;
++	};
++};
++
++&pmic_glink_ss1_ss {
++	pmic_glink_ss1_usb4_in: endpoint@1 {
++		reg = <1>;
++		remote-endpoint = <&usb4_1_typec_out>;
++	};
++};
++
++&soc {
++	/*
++	 * USB4 host router 0, serving the hinge-side port. Resources as the
++	 * ACPI tables and the Windows USB4 driver give them; the clocks are in
++	 * the order they are switched on.
++	 */
++	usb4_0: usb4@15600000 {
++		compatible = "qcom,x1e80100-usb4";
++		reg = <0x0 0x15600000 0x0 0x100000>;
++
++		interrupts = <GIC_SPI 472 IRQ_TYPE_LEVEL_HIGH>;
++		interrupt-names = "nhi";
++
++		clocks = <&gcc GCC_USB4_0_CFG_AHB_CLK>,
++			 <&gcc GCC_USB4_0_SYS_CLK>,
++			 <&gcc GCC_USB4_0_MASTER_CLK>,
++			 <&gcc GCC_AGGRE_USB4_0_AXI_CLK>,
++			 <&gcc GCC_USB4_0_TMU_CLK>,
++			 <&gcc GCC_USB4_0_SB_IF_CLK>;
++		clock-names = "ahb",
++			      "sys",
++			      "master",
++			      "axi",
++			      "tmu",
++			      "sb_if";
++
++		power-domains = <&gcc GCC_USB4_0_GDSC>;
++
++		interconnects = <&gem_noc MASTER_APPSS_PROC QCOM_ICC_TAG_ACTIVE_ONLY
++				 &config_noc SLAVE_USB4_0 QCOM_ICC_TAG_ACTIVE_ONLY>,
++				<&usb_south_anoc MASTER_USB4_0 QCOM_ICC_TAG_ALWAYS
++				 &mc_virt SLAVE_EBI1 QCOM_ICC_TAG_ALWAYS>;
++		interconnect-names = "apps-usb4", "usb4-ddr";
++
++		iommus = <&apps_smmu 0x1440 0x0>;
++
++		phys = <&usb_1_ss0_qmpphy QMP_USB43DP_USB4_PHY>;
++		phy-names = "usb4";
++
++		pinctrl-names = "rx-prepare", "txb-prepare", "txa-prepare",
++				"rx-active", "txb-active", "txa-active", "stopped";
++		pinctrl-0 = <&usb4_0_sbrx_prepare>;
++		pinctrl-1 = <&usb4_0_sbtx_b_prepare>;
++		pinctrl-2 = <&usb4_0_sbtx_a_active>;
++		pinctrl-3 = <&usb4_0_sbrx_active>;
++		pinctrl-4 = <&usb4_0_sbtx_b_active>;
++		pinctrl-5 = <&usb4_0_sbtx_a_active>;
++		pinctrl-6 = <&usb4_0_sb_stopped>;
++
++		qcom,tcsr = <&tcsr>;
++		qcom,router-index = <0>;
++		/* Extracted from the machine's own Windows driver; not distributed. */
++		firmware-name = "qcom/x1e80100/microsoft/Romulus/usb4-router.bin";
++
++		mode-switch;
++		orientation-switch;
++
++		#reset-cells = <1>;
++		#address-cells = <2>;
++		#size-cells = <2>;
++		ranges;
++		dma-ranges;
++
++		status = "okay";
++
++		port {
++			usb4_0_typec_out: endpoint {
++				remote-endpoint = <&pmic_glink_ss0_usb4_in>;
++			};
++		};
++
++		/*
++		 * The root complex this router tunnels PCIe into, a device only
++		 * while a tunnel exists. Addresses, windows and legacy
++		 * interrupts are those of the ACPI tables' PCI0 (segment 0).
++		 * The 64-bit window is declared prefetchable, which the tables
++		 * do not do: a graphics card's large BARs fit nowhere else.
++		 *
++		 * No iommu-map: the firmware enters the OS at EL1 and keeps the
++		 * PCIe SMMU, so the driver starts this controller only with its
++		 * allow_uncontained parameter, and then binds no driver below.
++		 */
++		usb4_0_pcie: pcie@1c28000 {
++			device_type = "pci";
++			compatible = "qcom,x1e80100-pcie-usb4";
++			reg = <0x0 0x01c28000 0x0 0x3000>,
++			      <0x4 0x00000000 0x0 0xf20>,
++			      <0x4 0x00000f40 0x0 0xa8>,
++			      <0x4 0x00001000 0x0 0x1000>,
++			      <0x4 0x00100000 0x0 0x100000>;
++			reg-names = "parf",
++				    "dbi",
++				    "elbi",
++				    "atu",
++				    "config";
++			#address-cells = <3>;
++			#size-cells = <2>;
++			ranges = <0x02000000 0x0 0x40000000 0x0 0x40000000 0x0 0x10000000>,
++				 <0x43000000 0x4 0x10000000 0x4 0x10000000 0x0 0xf0000000>;
++			bus-range = <0x00 0xff>;
++
++			dma-coherent;
++
++			linux,pci-domain = <0>;
++
++			msi-map = <0x0 &gic_its 0x80000 0x10000>;
++
++			interrupts = <GIC_SPI 167 IRQ_TYPE_LEVEL_HIGH>;
++			interrupt-names = "global";
++
++			#interrupt-cells = <1>;
++			interrupt-map-mask = <0 0 0 0x7>;
++			interrupt-map = <0 0 0 1 &intc 0 0 GIC_SPI 703 IRQ_TYPE_LEVEL_HIGH>,
++					<0 0 0 2 &intc 0 0 GIC_SPI 708 IRQ_TYPE_LEVEL_HIGH>,
++					<0 0 0 3 &intc 0 0 GIC_SPI 714 IRQ_TYPE_LEVEL_HIGH>,
++					<0 0 0 4 &intc 0 0 GIC_SPI 716 IRQ_TYPE_LEVEL_HIGH>;
++
++			clocks = <&gcc GCC_CNOC_PCIE_TUNNEL_CLK>,
++				 <&gcc GCC_PCIE_0_CFG_AHB_CLK>,
++				 <&gcc GCC_PCIE_0_AUX_CLK>,
++				 <&gcc GCC_PCIE_0_SLV_Q2A_AXI_CLK>,
++				 <&gcc GCC_PCIE_0_SLV_AXI_CLK>,
++				 <&gcc GCC_PCIE_0_MSTR_AXI_CLK>,
++				 <&gcc GCC_USB4_0_PHY_PCIE_PIPE_CLK>,
++				 <&gcc GCC_PCIE_0_PIPE_CLK>;
++			clock-names = "cnoc_tunnel",
++				      "cfg",
++				      "aux",
++				      "slave_q2a",
++				      "bus_slave",
++				      "bus_master",
++				      "usb4_pipe",
++				      "pipe";
++
++			interconnects = <&pcie_south_anoc MASTER_PCIE_0 QCOM_ICC_TAG_ALWAYS
++					 &mc_virt SLAVE_EBI1 QCOM_ICC_TAG_ALWAYS>,
++					<&gem_noc MASTER_APPSS_PROC QCOM_ICC_TAG_ACTIVE_ONLY
++					 &config_noc SLAVE_PCIE_0_CFG QCOM_ICC_TAG_ACTIVE_ONLY>;
++			interconnect-names = "pcie-mem",
++					     "cpu-pcie";
++
++			resets = <&gcc GCC_PCIE_0_TUNNEL_BCR>,
++				 <&usb4_0 QCOM_GLYMUR_USB4_PCIE_PIPE>,
++				 <&usb4_0 QCOM_GLYMUR_USB4_PCIE_PERST>;
++			reset-names = "pci",
++				      "pipe",
++				      "perst";
++
++			power-domains = <&gcc GCC_PCIE_0_TUNNEL_GDSC>;
++
++			pcie@0 {
++				device_type = "pci";
++				reg = <0x0 0x0 0x0 0x0 0x0>;
++				bus-range = <0x01 0xff>;
++
++				#address-cells = <3>;
++				#size-cells = <2>;
++				ranges;
++
++				external-facing;
++				usb4-host-interface = <&usb4_0>;
++			};
++		};
++	};
++
++	/*
++	 * USB4 host router 1, serving the trackpad-side port. Resources as the
++	 * ACPI tables and the Windows USB4 driver give them; the clocks are in
++	 * the order they are switched on.
++	 */
++	usb4_1: usb4@15700000 {
++		compatible = "qcom,x1e80100-usb4";
++		reg = <0x0 0x15700000 0x0 0x100000>;
++
++		interrupts = <GIC_SPI 605 IRQ_TYPE_LEVEL_HIGH>;
++		interrupt-names = "nhi";
++
++		clocks = <&gcc GCC_USB4_1_CFG_AHB_CLK>,
++			 <&gcc GCC_USB4_1_SYS_CLK>,
++			 <&gcc GCC_USB4_1_MASTER_CLK>,
++			 <&gcc GCC_AGGRE_USB4_1_AXI_CLK>,
++			 <&gcc GCC_USB4_1_TMU_CLK>,
++			 <&gcc GCC_USB4_1_SB_IF_CLK>;
++		clock-names = "ahb",
++			      "sys",
++			      "master",
++			      "axi",
++			      "tmu",
++			      "sb_if";
++
++		power-domains = <&gcc GCC_USB4_1_GDSC>;
++
++		interconnects = <&gem_noc MASTER_APPSS_PROC QCOM_ICC_TAG_ACTIVE_ONLY
++				 &config_noc SLAVE_USB4_1 QCOM_ICC_TAG_ACTIVE_ONLY>,
++				<&usb_south_anoc MASTER_USB4_1 QCOM_ICC_TAG_ALWAYS
++				 &mc_virt SLAVE_EBI1 QCOM_ICC_TAG_ALWAYS>;
++		interconnect-names = "apps-usb4", "usb4-ddr";
++
++		iommus = <&apps_smmu 0x1480 0x0>;
++
++		phys = <&usb_1_ss1_qmpphy QMP_USB43DP_USB4_PHY>;
++		phy-names = "usb4";
++
++		pinctrl-names = "rx-prepare", "txb-prepare", "txa-prepare",
++				"rx-active", "txb-active", "txa-active", "stopped";
++		pinctrl-0 = <&usb4_1_sbrx_prepare>;
++		pinctrl-1 = <&usb4_1_sbtx_b_prepare>;
++		pinctrl-2 = <&usb4_1_sbtx_a_active>;
++		pinctrl-3 = <&usb4_1_sbrx_active>;
++		pinctrl-4 = <&usb4_1_sbtx_b_active>;
++		pinctrl-5 = <&usb4_1_sbtx_a_active>;
++		pinctrl-6 = <&usb4_1_sb_stopped>;
++
++		qcom,tcsr = <&tcsr>;
++		qcom,router-index = <1>;
++		/* Extracted from the machine's own Windows driver; not distributed. */
++		firmware-name = "qcom/x1e80100/microsoft/Romulus/usb4-router.bin";
++
++		mode-switch;
++		orientation-switch;
++
++		#reset-cells = <1>;
++		#address-cells = <2>;
++		#size-cells = <2>;
++		ranges;
++		dma-ranges;
++
++		status = "okay";
++
++		port {
++			usb4_1_typec_out: endpoint {
++				remote-endpoint = <&pmic_glink_ss1_usb4_in>;
++			};
++		};
++
++		/*
++		 * The root complex this router tunnels PCIe into, a device only
++		 * while a tunnel exists. Addresses, windows and legacy
++		 * interrupts are those of the ACPI tables' PCI1 (segment 1).
++		 * The 64-bit window is declared prefetchable, which the tables
++		 * do not do: a graphics card's large BARs fit nowhere else.
++		 *
++		 * No iommu-map: the firmware enters the OS at EL1 and keeps the
++		 * PCIe SMMU, so the driver starts this controller only with its
++		 * allow_uncontained parameter, and then binds no driver below.
++		 */
++		usb4_1_pcie: pcie@1c20000 {
++			device_type = "pci";
++			compatible = "qcom,x1e80100-pcie-usb4";
++			reg = <0x0 0x01c20000 0x0 0x3000>,
++			      <0x5 0x00000000 0x0 0xf20>,
++			      <0x5 0x00000f40 0x0 0xa8>,
++			      <0x5 0x00001000 0x0 0x1000>,
++			      <0x5 0x00100000 0x0 0x100000>;
++			reg-names = "parf",
++				    "dbi",
++				    "elbi",
++				    "atu",
++				    "config";
++			#address-cells = <3>;
++			#size-cells = <2>;
++			ranges = <0x02000000 0x0 0x50000000 0x0 0x50000000 0x0 0x10000000>,
++				 <0x43000000 0x5 0x10000000 0x5 0x10000000 0x0 0xf0000000>;
++			bus-range = <0x00 0xff>;
++
++			dma-coherent;
++
++			linux,pci-domain = <1>;
++
++			msi-map = <0x0 &gic_its 0x90000 0x10000>;
++
++			/* The link-down ("global") interrupt of this controller is not known. */
++
++			#interrupt-cells = <1>;
++			interrupt-map-mask = <0 0 0 0x7>;
++			interrupt-map = <0 0 0 1 &intc 0 0 GIC_SPI 306 IRQ_TYPE_LEVEL_HIGH>,
++					<0 0 0 2 &intc 0 0 GIC_SPI 744 IRQ_TYPE_LEVEL_HIGH>,
++					<0 0 0 3 &intc 0 0 GIC_SPI 745 IRQ_TYPE_LEVEL_HIGH>,
++					<0 0 0 4 &intc 0 0 GIC_SPI 746 IRQ_TYPE_LEVEL_HIGH>;
++
++			clocks = <&gcc GCC_CNOC_PCIE_TUNNEL_CLK>,
++				 <&gcc GCC_PCIE_1_CFG_AHB_CLK>,
++				 <&gcc GCC_PCIE_1_AUX_CLK>,
++				 <&gcc GCC_PCIE_1_SLV_Q2A_AXI_CLK>,
++				 <&gcc GCC_PCIE_1_SLV_AXI_CLK>,
++				 <&gcc GCC_PCIE_1_MSTR_AXI_CLK>,
++				 <&gcc GCC_USB4_1_PHY_PCIE_PIPE_CLK>,
++				 <&gcc GCC_PCIE_1_PIPE_CLK>;
++			clock-names = "cnoc_tunnel",
++				      "cfg",
++				      "aux",
++				      "slave_q2a",
++				      "bus_slave",
++				      "bus_master",
++				      "usb4_pipe",
++				      "pipe";
++
++			interconnects = <&pcie_south_anoc MASTER_PCIE_1 QCOM_ICC_TAG_ALWAYS
++					 &mc_virt SLAVE_EBI1 QCOM_ICC_TAG_ALWAYS>,
++					<&gem_noc MASTER_APPSS_PROC QCOM_ICC_TAG_ACTIVE_ONLY
++					 &config_noc SLAVE_PCIE_1_CFG QCOM_ICC_TAG_ACTIVE_ONLY>;
++			interconnect-names = "pcie-mem",
++					     "cpu-pcie";
++
++			resets = <&gcc GCC_PCIE_1_TUNNEL_BCR>,
++				 <&usb4_1 QCOM_GLYMUR_USB4_PCIE_PIPE>,
++				 <&usb4_1 QCOM_GLYMUR_USB4_PCIE_PERST>;
++			reset-names = "pci",
++				      "pipe",
++				      "perst";
++
++			power-domains = <&gcc GCC_PCIE_1_TUNNEL_GDSC>;
++
++			pcie@0 {
++				device_type = "pci";
++				reg = <0x0 0x0 0x0 0x0 0x0>;
++				bus-range = <0x01 0xff>;
++
++				#address-cells = <3>;
++				#size-cells = <2>;
++				ranges;
++
++				external-facing;
++				usb4-host-interface = <&usb4_1>;
++			};
++		};
++	};
++};
++
++&tlmm {
++	/*
++	 * USB4 sideband pads of router 0, with the settings its start-up was
++	 * run with. All three are GPIO inputs with a pull-down otherwise.
++	 */
++	usb4_0_sbrx_prepare: usb4-0-sbrx-prepare-state {
++		pins = "gpio163";
++		function = "gpio";
++		drive-strength = <2>;
++		bias-pull-down;
++		output-disable;
++	};
++
++	usb4_0_sbtx_b_prepare: usb4-0-sbtx-b-prepare-state {
++		pins = "gpio165";
++		function = "gpio";
++		drive-strength = <10>;
++		bias-pull-down;
++		output-high;
++	};
++
++	usb4_0_sbrx_active: usb4-0-sbrx-active-state {
++		pins = "gpio163";
++		function = "usb0_sbrx";
++		drive-strength = <2>;
++		bias-disable;
++	};
++
++	usb4_0_sbtx_b_active: usb4-0-sbtx-b-active-state {
++		pins = "gpio165";
++		function = "usb0_sbtx";
++		drive-strength = <10>;
++		bias-pull-down;
++		output-high;
++	};
++
++	/* The same before and after the reset: output low, then the function. */
++	usb4_0_sbtx_a_active: usb4-0-sbtx-a-active-state {
++		pins = "gpio164";
++		function = "usb0_sbtx";
++		drive-strength = <2>;
++		bias-pull-down;
++		output-low;
++	};
++
++	usb4_0_sb_stopped: usb4-0-sb-stopped-state {
++		pins = "gpio163", "gpio164", "gpio165";
++		function = "gpio";
++		drive-strength = <2>;
++		bias-pull-down;
++		output-disable;
++	};
++
++	/*
++	 * USB4 sideband pads of router 1, with the settings its start-up was
++	 * run with. All three are GPIO inputs with a pull-down otherwise.
++	 */
++	usb4_1_sbrx_prepare: usb4-1-sbrx-prepare-state {
++		pins = "gpio172";
++		function = "gpio";
++		drive-strength = <2>;
++		bias-pull-down;
++		output-disable;
++	};
++
++	usb4_1_sbtx_b_prepare: usb4-1-sbtx-b-prepare-state {
++		pins = "gpio174";
++		function = "gpio";
++		drive-strength = <10>;
++		bias-pull-down;
++		output-high;
++	};
++
++	usb4_1_sbrx_active: usb4-1-sbrx-active-state {
++		pins = "gpio172";
++		function = "usb1_sbrx";
++		drive-strength = <2>;
++		bias-disable;
++	};
++
++	usb4_1_sbtx_b_active: usb4-1-sbtx-b-active-state {
++		pins = "gpio174";
++		function = "usb1_sbtx";
++		drive-strength = <10>;
++		bias-pull-down;
++		output-high;
++	};
++
++	/* The same before and after the reset: output low, then the function. */
++	usb4_1_sbtx_a_active: usb4-1-sbtx-a-active-state {
++		pins = "gpio173";
++		function = "usb1_sbtx";
++		drive-strength = <2>;
++		bias-pull-down;
++		output-low;
++	};
++
++	usb4_1_sb_stopped: usb4-1-sb-stopped-state {
++		pins = "gpio172", "gpio173", "gpio174";
++		function = "gpio";
++		drive-strength = <2>;
++		bias-pull-down;
++		output-disable;
++	};
++};
+-- 
+2.56.1
+

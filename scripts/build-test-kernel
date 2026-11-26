@@ -1,0 +1,57 @@
+#!/bin/bash
+
+# Build the test kernel: Omarchy's ARM kernel recipe at the commit named in
+# patches/BASE, renamed so it installs next to the stock kernel, with the
+# patch series of this repository applied on top.
+#
+# Usage: build-test-kernel <omarchy-pkgs checkout> <work dir>
+# Needs base-devel, bc, dtc and about 25 GB. No sudo. Leaves the packages and
+# the Surface Laptop 7 (15 inch) device tree in <work dir>/out.
+
+set -euo pipefail
+here=$(dirname "$(readlink -f "$0")")
+pkgs=$(readlink -f "$1")
+work=$(readlink -f "$2")
+name=linux-omarchy-sl7usb4
+dtb=x1e80100-microsoft-romulus15.dtb
+
+base=$(awk 'NR==1 {print $2}' "$here/../patches/BASE")
+mkdir -p "$work/recipe" "$work/out"
+git -C "$pkgs" archive "$base" pkgbuilds/linux-omarchy-aarch64 |
+  tar -x -C "$work/recipe" --strip-components=2
+cd "$work/recipe"
+
+# A package of its own name, without the NVIDIA modules and the split
+# packages that belong to the stock kernel.
+sed -i \
+  -e "s/^_kernel=linux-omarchy\$/_kernel=$name/" \
+  -e "s/^pkgdesc=.*/pkgdesc='Omarchy Linux for aarch64 with Surface Laptop 7 USB4 patches (test build, not for distribution)'/" \
+  -e '/^  "\$_kernel-dtbs"$/d' \
+  -e '/^  conflicts=(linux-omarchy-n1x.*)$/d' \
+  -e '/^  replaces=(linux-omarchy-n1x.*)$/d' \
+  -e '/^  "\$_kernel-nvidia-open"$/d' \
+  PKGBUILD
+grep -q "^_kernel=$name\$" PKGBUILD
+# The NVIDIA module build in build() is three lines after "local ksrc".
+python3 -I - PKGBUILD <<'PY'
+import re, sys
+path = sys.argv[1]
+text = open(path).read()
+new, count = re.subn(
+    r'  local ksrc="\$PWD"\n  cd "\$srcdir/\$_nvidia"\n  env -u CFLAGS -u CXXFLAGS -u LDFLAGS \\\n    make [^\n]*\n',
+    '  # test build: NVIDIA modules not built\n', text)
+if count != 1:
+    sys.exit("PKGBUILD: the NVIDIA module build was not found where expected")
+open(path, "w").write(new)
+PY
+
+makepkg -o --nodeps --skippgpcheck
+src=$(echo src/linux-*/)
+for patch in "$here"/../patches/*.patch; do
+  patch -d "$src" -p1 --no-backup-if-mismatch -i "$patch"
+done
+makepkg -e --nodeps
+
+cp -v "$name"-*.pkg.tar.* "$work/out/"
+cp -v "$src/arch/arm64/boot/dts/qcom/$dtb" "$work/out/"
+sha256sum "$work"/out/*

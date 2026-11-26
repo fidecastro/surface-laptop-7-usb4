@@ -1,0 +1,286 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Felipe Infante de Castro <18445184+fidecastro@users.noreply.github.com>
+Date: Thu, 26 Nov 2026 18:36:15 -0500
+Subject: [PATCH] PCI: qcom-usb4: support X1E80100 and an enumeration-only mode
+
+Add qcom,x1e80100-pcie-usb4 with the register values that trained the
+tunnelled link on a Surface Laptop 7: Ack/Nak modifier 4 on both
+routers and filter mask 0x0404. L1 stays refused, DBI 0xb4c and PARF
+0x4a0 are not written, and the slot's presence bit is reported but not
+required.
+
+X1E80100 firmware enters the OS at EL1 and keeps the PCIe IOMMU, so the
+controller cannot be described as contained there and the driver would
+never start. Add the allow_uncontained parameter, off by default. With
+it a root complex without an IOMMU starts, every device below it that
+is not a bridge gets a driver override that no driver matches, and its
+bus mastering is switched off if it was on. The topology can then be
+enumerated and its registers read without any device being able to
+reach memory. Binding a driver by hand afterwards is a decision to let
+that device do unprotected DMA.
+
+Assisted-by: OpenAI Codex
+Assisted-by: Claude Fable 5.2
+---
+ drivers/pci/controller/dwc/pcie-qcom-usb4.c | 134 +++++++++++++++++---
+ 1 file changed, 115 insertions(+), 19 deletions(-)
+
+diff --git a/drivers/pci/controller/dwc/pcie-qcom-usb4.c b/drivers/pci/controller/dwc/pcie-qcom-usb4.c
+index d43d83325..e017e7852 100644
+--- a/drivers/pci/controller/dwc/pcie-qcom-usb4.c
++++ b/drivers/pci/controller/dwc/pcie-qcom-usb4.c
+@@ -2,7 +2,7 @@
+ /*
+  * Qualcomm PCIe root complex behind a USB4 host router
+  *
+- * Each USB4 host router of the Glymur SoC has a DesignWare root complex of
++ * Each USB4 host router of the Glymur and X1E80100 SoCs has a DesignWare root complex of
+  * its own, whose only link is the PCIe tunnel that router carries. It has no
+  * PHY and no PERST# pin: the router's PCIe adapter stands where the PHY would
+  * be, and PERST# is a request the router passes on to the tunnel.
+@@ -18,6 +18,13 @@
+  * the driver refuses to start: the devices below are then confined to their
+  * own translated mappings before any of their drivers runs.
+  *
++ * One exception exists, for bring-up on machines whose firmware keeps the
++ * PCIe IOMMU to itself (X1E80100 booted at EL1): with the allow_uncontained
++ * parameter set, a controller without an IOMMU starts all the same, but no
++ * driver is bound to a device below the root port by itself and such a device
++ * is left with bus mastering off. Whoever then binds a driver by hand lets
++ * that device read and write all of memory.
++ *
+  * The root port is a hot-plug slot, as on Windows. A link that went down is
+  * not trained again by the controller until the controller is reset, and
+  * nothing may use the controller while it is: the Windows driver resets it
+@@ -38,6 +45,7 @@
+ #include <linux/interrupt.h>
+ #include <linux/iopoll.h>
+ #include <linux/module.h>
++#include <linux/moduleparam.h>
+ #include <linux/of.h>
+ #include <linux/pci.h>
+ #include <linux/platform_device.h>
+@@ -101,6 +109,7 @@
+ #define DBI_SYMBOL_TIMER_FILTER_1		0x71c
+ #define DBI_FILTER_MASK_1			GENMASK(31, 16)
+ #define DBI_FILTER_MASK_1_VAL			0x0400
++#define DBI_FILTER_MASK_1_VAL_X1E80100		0x0404
+ #define DBI_B4C					0xb4c
+ #define DBI_B4C_FIELD				GENMASK(11, 8)
+ #define DBI_B4C_VAL				4
+@@ -129,8 +138,31 @@
+  */
+ static const u8 qcom_usb4_pcie_ack_nak_mod[] = { 0x1f, 0x04 };
+ 
++/*
++ * What differs on X1E80100, where the values are those that trained the link
++ * on a Surface Laptop 7: the Ack/Nak modifier is 4 on both routers and the
++ * filter mask differs, L1 stays refused as the controller comes out of
++ * reset, and two registers the Glymur sequence writes without a known
++ * meaning (DBI 0xb4c, PARF 0x4a0) are left alone. The slot's presence bit is
++ * not known to follow the tunnel there, so it is reported but not required.
++ */
++struct qcom_usb4_pcie_cfg {
++	bool x1e80100;
++};
++
++static const struct qcom_usb4_pcie_cfg qcom_usb4_pcie_glymur_cfg = { };
++static const struct qcom_usb4_pcie_cfg qcom_usb4_pcie_x1e80100_cfg = { .x1e80100 = true };
++
++static bool allow_uncontained;
++module_param(allow_uncontained, bool, 0644);
++MODULE_PARM_DESC(allow_uncontained,
++		 "Start a root complex that has no IOMMU; devices below it get no driver by themselves (default: no)");
++
+ struct qcom_usb4_pcie {
+ 	struct dw_pcie pci;
++	const struct qcom_usb4_pcie_cfg *cfg;
++	/* Started without an IOMMU: nothing below binds by itself. */
++	bool uncontained;
+ 	void __iomem *parf;
+ 	struct clk_bulk_data *clks;
+ 	int num_clks;
+@@ -308,7 +340,9 @@ static int qcom_usb4_pcie_start_link(struct dw_pcie *pci)
+ 	ret = read_poll_timeout(dw_pcie_readw_dbi, val, val & PCI_EXP_SLTSTA_PDS,
+ 				500, QCOM_USB4_PCIE_PRESENCE_US, false, pci,
+ 				exp + PCI_EXP_SLTSTA);
+-	if (ret) {
++	if (ret && pcie->cfg->x1e80100) {
++		dev_dbg(dev, "root port reports no card (slot status %#x)\n", val);
++	} else if (ret) {
+ 		dev_dbg(dev, "no tunnel present at the root port\n");
+ 		return -ENODEV;
+ 	}
+@@ -486,17 +520,22 @@ static void qcom_usb4_pcie_configure(struct qcom_usb4_pcie *pcie)
+ 	qcom_usb4_pcie_block_slave(pcie, false);
+ 
+ 	/* Allow L1 */
+-	writel(readl(pcie->parf + PARF_PM_CTRL) & ~PARF_REQ_NOT_ENTR_L1,
+-	       pcie->parf + PARF_PM_CTRL);
++	if (!pcie->cfg->x1e80100)
++		writel(readl(pcie->parf + PARF_PM_CTRL) & ~PARF_REQ_NOT_ENTR_L1,
++		       pcie->parf + PARF_PM_CTRL);
+ 
+ 	qcom_usb4_pcie_dbi_update(pci, DBI_644, BIT(0), 0);
+ 	qcom_usb4_pcie_dbi_update(pci, DBI_B90, BIT(8), BIT(8));
+-	qcom_usb4_pcie_dbi_update(pci, DBI_B4C, DBI_B4C_FIELD,
+-				  FIELD_PREP(DBI_B4C_FIELD, DBI_B4C_VAL));
++	if (!pcie->cfg->x1e80100)
++		qcom_usb4_pcie_dbi_update(pci, DBI_B4C, DBI_B4C_FIELD,
++					  FIELD_PREP(DBI_B4C_FIELD, DBI_B4C_VAL));
+ 	qcom_usb4_pcie_dbi_update(pci, DBI_TIMER_CTRL_MAX_FUNC_NUM, DBI_TIMER_MOD_ACK_NAK,
+ 				  FIELD_PREP(DBI_TIMER_MOD_ACK_NAK, pcie->ack_nak_mod));
+ 	qcom_usb4_pcie_dbi_update(pci, DBI_SYMBOL_TIMER_FILTER_1, DBI_FILTER_MASK_1,
+-				  FIELD_PREP(DBI_FILTER_MASK_1, DBI_FILTER_MASK_1_VAL));
++				  FIELD_PREP(DBI_FILTER_MASK_1,
++					     pcie->cfg->x1e80100 ?
++					     DBI_FILTER_MASK_1_VAL_X1E80100 :
++					     DBI_FILTER_MASK_1_VAL));
+ 
+ 	/*
+ 	 * The root port is a slot whose card is the tunnel: hot-plug capable
+@@ -521,8 +560,10 @@ static void qcom_usb4_pcie_configure(struct qcom_usb4_pcie *pcie)
+ 	dw_pcie_writel_dbi(pci, PCI_BASE_ADDRESS_1, 0);
+ 	writel(0, pci->elbi_base + ELBI_CS2_ENABLE);
+ 
+-	writel(PARF_INT_ALL_LINK_DOWN, pcie->parf + PARF_INT_ALL_MASK);
+-	writel(readl(pcie->parf + PARF_4A0) & ~BIT(0), pcie->parf + PARF_4A0);
++	if (pcie->global_irq > 0)
++		writel(PARF_INT_ALL_LINK_DOWN, pcie->parf + PARF_INT_ALL_MASK);
++	if (!pcie->cfg->x1e80100)
++		writel(readl(pcie->parf + PARF_4A0) & ~BIT(0), pcie->parf + PARF_4A0);
+ }
+ 
+ static int qcom_usb4_pcie_host_init(struct dw_pcie_rp *pp)
+@@ -538,8 +579,9 @@ static int qcom_usb4_pcie_host_init(struct dw_pcie_rp *pp)
+ 	if (ret)
+ 		goto err_power;
+ 	/* The reset left every interrupt source masked. */
+-	ret = request_irq(pcie->global_irq, qcom_usb4_pcie_global_irq, 0,
+-			  dev_name(pci->dev), pcie);
++	ret = pcie->global_irq > 0 ?
++	      request_irq(pcie->global_irq, qcom_usb4_pcie_global_irq, 0,
++			  dev_name(pci->dev), pcie) : 0;
+ 	if (ret) {
+ 		dev_err_probe(pci->dev, ret, "global interrupt\n");
+ 		goto err_power;
+@@ -570,7 +612,8 @@ static void qcom_usb4_pcie_host_deinit(struct dw_pcie_rp *pp)
+ 		return;
+ 	/* The root bus is gone; the handler reads the controller. */
+ 	writel(0, pcie->parf + PARF_INT_ALL_MASK);
+-	free_irq(pcie->global_irq, pcie);
++	if (pcie->global_irq > 0)
++		free_irq(pcie->global_irq, pcie);
+ 	qcom_usb4_pcie_quiesce(pcie);
+ 	qcom_usb4_pcie_power_off(pcie);
+ }
+@@ -666,12 +709,16 @@ static int qcom_usb4_pcie_probe(struct platform_device *pdev)
+ 	spin_lock_init(&pcie->block_lock);
+ 	platform_set_drvdata(pdev, pcie);
+ 
++	pcie->cfg = of_device_get_match_data(dev);
++	if (!pcie->cfg)
++		return -ENODEV;
++
+ 	/* The node is a child of its USB4 host router. */
+ 	if (!dev->parent || !dev->parent->of_node ||
+ 	    of_property_read_u32(dev->parent->of_node, "qcom,router-index", &router) ||
+ 	    router >= ARRAY_SIZE(qcom_usb4_pcie_ack_nak_mod))
+ 		return dev_err_probe(dev, -EINVAL, "no USB4 host router above\n");
+-	pcie->ack_nak_mod = qcom_usb4_pcie_ack_nak_mod[router];
++	pcie->ack_nak_mod = pcie->cfg->x1e80100 ? 0x04 : qcom_usb4_pcie_ack_nak_mod[router];
+ 
+ 	pcie->parf = devm_platform_ioremap_resource_byname(pdev, "parf");
+ 	if (IS_ERR(pcie->parf))
+@@ -702,13 +749,27 @@ static int qcom_usb4_pcie_probe(struct platform_device *pdev)
+ 	if (IS_ERR(pcie->icc_cpu))
+ 		return dev_err_probe(dev, PTR_ERR(pcie->icc_cpu), "cpu-pcie interconnect\n");
+ 
+-	pcie->global_irq = platform_get_irq_byname(pdev, "global");
++	/*
++	 * The link-down interrupt of the second X1E80100 controller is not
++	 * known. Without it a lost link is noticed only when the tunnel goes.
++	 */
++	if (pcie->cfg->x1e80100) {
++		pcie->global_irq = platform_get_irq_byname_optional(pdev, "global");
++		if (pcie->global_irq == -ENXIO)
++			pcie->global_irq = 0;
++	} else {
++		pcie->global_irq = platform_get_irq_byname(pdev, "global");
++	}
+ 	if (pcie->global_irq < 0)
+ 		return pcie->global_irq;
+ 
+-	if (!qcom_usb4_pcie_node_contained(dev->of_node))
+-		return dev_err_probe(dev, -EPERM,
+-				     "no IOMMU or no external-facing root port: not started\n");
++	if (!qcom_usb4_pcie_node_contained(dev->of_node)) {
++		if (!READ_ONCE(allow_uncontained))
++			return dev_err_probe(dev, -EPERM,
++					     "no IOMMU or no external-facing root port: not started\n");
++		pcie->uncontained = true;
++		dev_warn(dev, "no IOMMU: started for enumeration only, devices below get no driver by themselves\n");
++	}
+ 
+ 	ret = qcom_usb4_pcie_alloc_lost(pcie);
+ 	if (ret)
+@@ -725,7 +786,7 @@ static int qcom_usb4_pcie_probe(struct platform_device *pdev)
+ 	if (ret)
+ 		return dev_err_probe(dev, ret, "cannot start the tunnelled root complex\n");
+ 
+-	if (!qcom_usb4_pcie_port_contained(pcie)) {
++	if (!pcie->uncontained && !qcom_usb4_pcie_port_contained(pcie)) {
+ 		/* Not reachable with the node checked above; do not run open. */
+ 		dev_err(dev, "root port is not behind the IOMMU as an external port\n");
+ 		qcom_usb4_pcie_remove(pdev);
+@@ -815,7 +876,8 @@ static const struct dev_pm_ops qcom_usb4_pcie_pm_ops = {
+ };
+ 
+ static const struct of_device_id qcom_usb4_pcie_of_match[] = {
+-	{ .compatible = "qcom,glymur-pcie-usb4" },
++	{ .compatible = "qcom,glymur-pcie-usb4", .data = &qcom_usb4_pcie_glymur_cfg },
++	{ .compatible = "qcom,x1e80100-pcie-usb4", .data = &qcom_usb4_pcie_x1e80100_cfg },
+ 	{ }
+ };
+ MODULE_DEVICE_TABLE(of, qcom_usb4_pcie_of_match);
+@@ -847,3 +909,37 @@ static void qcom_usb4_pcie_no_bus_reset(struct pci_dev *dev)
+ 		dev->dev_flags |= PCI_DEV_FLAGS_NO_BUS_RESET;
+ }
+ DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_QCOM, PCI_ANY_ID, qcom_usb4_pcie_no_bus_reset);
++
++/*
++ * Below a root complex that was started without an IOMMU, a device that is
++ * not a bridge gets a driver override no driver answers to, so nothing binds
++ * to it by itself, and is left with bus mastering off: it then cannot reach
++ * memory. Bridges keep their drivers, the port services among them, and their
++ * bus mastering, which only lets them forward: a switch may refuse memory
++ * requests to what is below it without. Clearing the override in sysfs and
++ * binding a driver is the administrator's decision to let that one device
++ * read and write all of memory.
++ */
++static void qcom_usb4_pcie_hold_uncontained(struct pci_dev *dev)
++{
++	struct device *host = pci_find_host_bridge(dev->bus)->dev.parent;
++	struct qcom_usb4_pcie *pcie;
++	u16 cmd;
++
++	if (!host || host->driver != &qcom_usb4_pcie_driver.driver ||
++	    pci_is_bridge(dev))
++		return;
++	pcie = dev_get_drvdata(host);
++	if (!pcie || !pcie->uncontained)
++		return;
++	pci_read_config_word(dev, PCI_COMMAND, &cmd);
++	if (cmd & PCI_COMMAND_MASTER) {
++		pci_warn(dev, "bus mastering was on with no IOMMU: switched off\n");
++		pci_write_config_word(dev, PCI_COMMAND, cmd & ~PCI_COMMAND_MASTER);
++	}
++	if (device_set_driver_override(&dev->dev, "none-without-iommu"))
++		pci_err(dev, "no driver override: a driver may bind with no IOMMU\n");
++	else
++		pci_info(dev, "no IOMMU: held without a driver, bus mastering off\n");
++}
++DECLARE_PCI_FIXUP_FINAL(PCI_ANY_ID, PCI_ANY_ID, qcom_usb4_pcie_hold_uncontained);
+-- 
+2.56.1
+

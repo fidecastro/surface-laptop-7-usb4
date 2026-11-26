@@ -1,0 +1,27 @@
+#!/usr/bin/env python3
+"""Read the first register of an HD Audio function with no driver bound.
+
+Usage (as root): read-hda-header 0000:03:00.1
+
+Switches on memory decoding for the function (not bus mastering), maps four
+bytes of BAR 0 and prints them. The Radeon Pro WX 2100's audio function reads
+0x01005001: GCAP 0x5001, HD Audio 1.0.
+"""
+import mmap
+import struct
+import sys
+
+dev = f"/sys/bus/pci/devices/{sys.argv[1]}"
+if open(f"{dev}/class").read().strip() != "0x040300":
+    sys.exit("not an HD Audio function")
+config = open(f"{dev}/config", "rb").read(8)
+command = struct.unpack_from("<H", config, 4)[0]
+if command & 0x4:
+    sys.exit("bus mastering is on: stop")
+open(f"{dev}/enable", "w").write("1")
+with open(f"{dev}/resource0", "r+b") as f:
+    m = mmap.mmap(f.fileno(), 4096, prot=mmap.PROT_READ)
+    value = struct.unpack_from("<I", m, 0)[0]
+    m.close()
+command = struct.unpack_from("<H", open(f"{dev}/config", "rb").read(8), 4)[0]
+print(f"header {value:#010x}  command {command:#06x}  bus mastering {'ON' if command & 4 else 'off'}")

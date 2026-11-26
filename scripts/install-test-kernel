@@ -1,0 +1,104 @@
+#!/bin/bash
+
+# Install the test kernel next to the stock one and add ONE extra boot menu
+# entry that boots it with this repository's device tree. The stock kernel,
+# its boot entries and /etc/kernel/uki.conf are not touched.
+#
+# Usage (as root):
+#   install-test-kernel <out dir> <router firmware> [overlay.dtbo ...]
+#   install-test-kernel --remove
+#
+# <out dir> is what build-test-kernel left; <router firmware> is the USB4
+# router image extracted from the laptop's own Windows driver package (not in
+# this repository). Overlays are merged into the device tree, for a machine
+# whose daily tree carries local additions.
+#
+# Needs systemd-ukify, dtc, binutils and b2sum. Limine with unified kernel
+# images, as Omarchy sets it up.
+
+set -euo pipefail
+name=linux-omarchy-sl7usb4
+tag=sl7-usb4-test
+title="/Surface Laptop 7 USB4 driver test"
+boot=/boot
+conf=$boot/limine.conf
+image=$boot/EFI/Linux/$tag.efi
+firmware=/usr/lib/firmware/qcom/x1e80100/microsoft/Romulus/usb4-router.bin
+firmware_sha=cd4f5929b51f2dbb0b583693ff8d024521c87f0d2e45c7adc142fed976650b99
+stub=/usr/lib/systemd-stub-omarchy/linuxaa64.efi.stub
+begin="# BEGIN $tag (managed by install-test-kernel)"
+end="# END $tag"
+
+die() { echo "install-test-kernel: $*" >&2; exit 1; }
+[[ $EUID -eq 0 ]] || die "run as root"
+[[ -f $conf ]] || die "$conf not found"
+
+remove_entry() {
+  grep -qxF "$begin" "$conf" || return 0
+  cp -a "$conf" "$conf.before-$tag"
+  sed -i "\\|^$begin\$|,\\|^$end\$|d" "$conf"
+}
+
+if [[ ${1:-} == --remove ]]; then
+  remove_entry
+  rm -f "$image" "$firmware"
+  echo "Removed the boot entry, its image and the router firmware."
+  echo "The kernel package stays until: pacman -R $name"
+  exit 0
+fi
+
+[[ $# -ge 2 ]] || die "usage: install-test-kernel <out dir> <router firmware> [overlay.dtbo ...]"
+out=$(readlink -f "$1"); fw=$(readlink -f "$2"); shift 2
+package=$(ls "$out"/$name-[0-9]*.pkg.tar.* 2>/dev/null | head -1)
+dtb=$out/x1e80100-microsoft-romulus15.dtb
+[[ -f $package && -f $dtb ]] || die "$out has no kernel package or device tree"
+[[ -f $stub ]] || die "$stub not found"
+echo "$firmware_sha  $fw" | sha256sum -c --quiet ||
+  die "the router firmware is not the image the driver accepts"
+
+pacman -U --noconfirm "$package"
+release=$(basename "$(dirname "$(pacman -Qlq $name | grep '/vmlinuz$')")")
+kernel=/usr/lib/modules/$release/vmlinuz
+control=$boot/EFI/Linux/omarchy_$name.efi
+[[ -f $kernel ]] || die "no kernel image for $release"
+[[ -f $control ]] || die "the package's own boot image $control was not generated"
+
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+objcopy -O binary --only-section=.initrd "$control" "$tmp/initrd"
+objcopy -O binary --only-section=.cmdline "$control" "$tmp/cmdline.bin" 2>/dev/null || true
+[[ -s $tmp/initrd ]] || die "no initramfs in $control"
+cmdline=$(tr -d '\0' <"$tmp/cmdline.bin" 2>/dev/null || true)
+if [[ -z $cmdline ]]; then
+  # Limine passes the command line: take the one of the package's own entry.
+  cmdline=$(awk -v p="omarchy_$name.efi" '$1=="path:" && index($0,p){f=1} f&&$1=="cmdline:"{sub(/^[ \t]*cmdline:[ \t]*/,""); print; exit}' "$conf")
+fi
+[[ -n $cmdline ]] || die "no kernel command line found for $name"
+# Driver messages on; nothing else changes. The no-IOMMU switch stays off.
+cmdline+=" thunderbolt.dyndbg=+p thunderbolt_qcom.dyndbg=+p pcie_qcom_usb4.dyndbg=+p"
+printf '%s' "$cmdline" >"$tmp/cmdline"
+
+tree=$tmp/tree.dtb
+if [[ $# -gt 0 ]]; then
+  fdtoverlay -i "$dtb" -o "$tree" "$@"
+else
+  cp "$dtb" "$tree"
+fi
+fdtget "$tree" / compatible | grep -qw microsoft,romulus15 || die "wrong device tree"
+fdtget "$tree" /soc@0/usb4@15600000 compatible | grep -qx qcom,x1e80100-usb4 ||
+  die "the device tree has no USB4 router"
+
+ukify build --config=/dev/null --efi-arch=aa64 --stub="$stub" \
+  --linux "$kernel" --initrd "$tmp/initrd" --devicetree "$tree" \
+  --cmdline="@$tmp/cmdline" --uname "$release" --output "$tmp/$tag.efi"
+
+install -Dm644 "$fw" "$firmware"
+install -Dm644 "$tmp/$tag.efi" "$image"
+hash=$(b2sum "$image" | cut -d' ' -f1)
+remove_entry
+cp -a "$conf" "$conf.before-$tag"
+printf '\n%s\n%s\nprotocol: efi\npath: boot():/EFI/Linux/%s.efi#%s\ncmdline: %s\n%s\n' \
+  "$begin" "$title" "$tag" "$hash" "$cmdline" "$end" >>"$conf"
+
+echo "Installed $name $release."
+echo "Boot menu entry added: ${title#/}"
+echo "Previous menu saved as $conf.before-$tag"

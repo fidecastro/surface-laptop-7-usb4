@@ -1,5 +1,5 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: fidecastro <18445184+fidecastro@users.noreply.github.com>
+From: Felipe Infante de Castro <18445184+fidecastro@users.noreply.github.com>
 Date: Thu, 26 Nov 2026 16:34:02 -0500
 Subject: [PATCH] phy: qcom: apply Romulus15 rear-port RX tuning in USB4 mode
 
