@@ -9,35 +9,6 @@ Use the two X1 input clocks and port-1 SYS encodings used by Glymur.
 The independent trial image can then drop its last front SYS vote without
 parking the mux on source 2.
 
---- a/drivers/clk/qcom/gcc-x1e80100.c
-+++ b/drivers/clk/qcom/gcc-x1e80100.c
-@@ -672,13 +672,23 @@
- 	},
- };
-
--static struct clk_regmap_phy_mux gcc_usb4_1_phy_sys_clk_src = {
-+/* Gate the front SYS branch without changing its source. */
-+static const struct parent_map gcc_usb4_1_sys_parent_map[] = {
-+	{ P_GCC_USB4_1_PHY_SYS_PIPEGMUX_CLK_SRC, 0 },
-+	{ P_USB4_1_PHY_GCC_USB4_PCIE_PIPE_CLK, 2 },
-+};
-+
-+static struct clk_regmap_mux gcc_usb4_1_phy_sys_clk_src = {
- 	.reg = 0x2b0e4,
-+	.width = 2,
-+	.parent_map = gcc_usb4_1_sys_parent_map,
- 	.clkr = {
- 		.hw.init = &(const struct clk_init_data) {
- 			.name = "gcc_usb4_1_phy_sys_clk_src",
- 			.parent_data = gcc_parent_data_26,
--			.ops = &clk_regmap_phy_mux_ops,
-+			.num_parents = ARRAY_SIZE(gcc_parent_data_26),
-+			.flags = CLK_SET_PARENT_GATE | CLK_SET_RATE_NO_REPARENT,
-+			.ops = &clk_regmap_mux_closest_ops,
- 		},
- 	},
- };
-
 Assisted-by: OpenAI Codex
 ---
  drivers/clk/qcom/gcc-x1e80100.c | 14 ++++++++++++--

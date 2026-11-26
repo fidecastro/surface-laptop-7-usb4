@@ -48,7 +48,7 @@ PY
 makepkg -o --nodeps --skippgpcheck
 src=$(echo src/linux-*/)
 for patch in "$here"/../patches/*.patch; do
-  patch -d "$src" -p1 --no-backup-if-mismatch -i "$patch"
+  patch -d "$src" -p1 -f --fuzz=0 --no-backup-if-mismatch -i "$patch"
 done
 makepkg -e --nodeps
 
