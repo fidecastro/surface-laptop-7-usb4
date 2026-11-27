@@ -31,28 +31,30 @@ tunnel, the PCI core enumerates both Radeon functions, the HD Audio header
 reads `0x01005001`, and unplugging with the tunnel up removes everything and
 returns the port to native USB 3.
 
-**USB 3 through the dock works on both ports (2026-11-27, build
-`1e8ad60`)**. The port's USB controller stays bound during the session, a USB3 tunnel
-activates, and an Ethernet adapter behind two SuperSpeed hubs carries
-traffic without loss, also after the link has idled. A PCIe tunnel runs
-beside it, and unplugging with both up returns the port to native USB.
-Two things made that work, both now in the driver: the router's USB PIPE
-clock is enabled before a tunnel is asked for (without it the laptop
-reset), and the tunnelled link is kept out of U2 (it does not come back
-from it). See [docs/findings.md](docs/findings.md).
+**USB 2 and USB 3 through the dock work on both ports with no parameter set
+(2026-11-27, build `c31dd26`).** On a plain plug the port's USB controller
+is bound into the session, a USB3 tunnel activates, and an Ethernet adapter
+behind two SuperSpeed hubs carries traffic without loss, also after the link
+has idled. A PCIe tunnel runs beside it once the dock is authorised.
+Unplugging with both up returns the port to native USB. System sleep with a
+dock attached works by stopping the session and starting it again on wake;
+USB returns by itself and the dock then needs authorising again for PCIe.
+Two things made USB 3 work, both in the driver: the router's USB PIPE clock
+is enabled before a tunnel is asked for (without it the laptop reset), and
+the tunnelled link is kept out of U2 (it does not come back from it). See
+[docs/findings.md](docs/findings.md).
 
 What that does not include: no driver is bound to the card (it has no IOMMU
-protection here, so it is held); that it works with no parameter set has
-not yet run on hardware (build `ca33812`); throughput has not been
-measured; system sleep with a dock works by stopping the session and
-starting it again on wake, and the dock then needs authorising again for
-PCIe; and
-the trackpad-side root complex runs on INTx with native hotplug off because
-its MSI and link-down interrupts are not known.
+protection here, so it is held, and PCIe enumeration needs
+`pcie_qcom_usb4.allow_uncontained=1`); throughput has not been measured;
+DisplayPort through the dock is untested; and the trackpad-side root complex
+runs on INTx with native hotplug off because its MSI and link-down
+interrupts are not known.
 
 Milestones are tagged: `m1-pcie-enumeration` (`208107e`),
 `m2-usb-controller-handoff` (`dd74a45`), `m3-usb3-traffic` (`7b63ba0`),
-`m4-usb3-and-pcie-both-ports` (`1e8ad60`). Each tag is the build that ran on the laptop for that result.
+`m4-usb3-and-pcie-both-ports` (`1e8ad60`), `m5-usb-by-default` (`c31dd26`).
+Each tag is the build that ran on the laptop for that result.
 
 ## Building and installing
 
