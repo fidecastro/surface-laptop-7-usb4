@@ -30,7 +30,9 @@ Assisted-by: OpenAI Codex
 Assisted-by: Claude Fable 5.2
 ---
  drivers/thunderbolt/qcom-usb4-host.c | 393 +++++++++++++++++++++++----
- 1 file changed, 340 insertions(+), 53 deletions(-)
+ drivers/thunderbolt/tb.c             |   4 +-
+ include/linux/thunderbolt.h          |   3 +
+ 3 files changed, 345 insertions(+), 55 deletions(-)
 
 diff --git a/drivers/thunderbolt/qcom-usb4-host.c b/drivers/thunderbolt/qcom-usb4-host.c
 index a9ecf8438..89120b9c3 100644
@@ -712,6 +714,49 @@ index a9ecf8438..89120b9c3 100644
 -MODULE_DESCRIPTION("Qualcomm Glymur USB4 host router");
 +MODULE_DESCRIPTION("Qualcomm Glymur and X1E80100 USB4 host router");
  MODULE_LICENSE("GPL");
+diff --git a/drivers/thunderbolt/tb.c b/drivers/thunderbolt/tb.c
+index a23bba671..0483b14c5 100644
+--- a/drivers/thunderbolt/tb.c
++++ b/drivers/thunderbolt/tb.c
+@@ -945,7 +945,7 @@ static int tb_tunnel_usb3(struct tb *tb, struct tb_switch *sw)
+ 	struct tb_cm *tcm = tb_priv(tb);
+ 	struct tb_tunnel *tunnel;
+ 
+-	if (!tb_acpi_may_tunnel_usb3()) {
++	if (!tb_acpi_may_tunnel_usb3() || tb->nhi->no_usb3_tunnel) {
+ 		tb_dbg(tb, "USB3 tunneling disabled, not creating tunnel\n");
+ 		return 0;
+ 	}
+@@ -1044,7 +1044,7 @@ static int tb_create_usb3_tunnels(struct tb_switch *sw)
+ 	struct tb_port *port;
+ 	int ret;
+ 
+-	if (!tb_acpi_may_tunnel_usb3())
++	if (!tb_acpi_may_tunnel_usb3() || sw->tb->nhi->no_usb3_tunnel)
+ 		return 0;
+ 
+ 	if (tb_route(sw)) {
+diff --git a/include/linux/thunderbolt.h b/include/linux/thunderbolt.h
+index ca25440e9..b740a4cc4 100644
+--- a/include/linux/thunderbolt.h
++++ b/include/linux/thunderbolt.h
+@@ -514,6 +514,8 @@ void tb_service_properties_changed(struct tb_service *svc);
+  *			  native ports it tunnels for, without device links
+  *			  from the connection manager: they are below it in
+  *			  the device hierarchy, or the NHI's glue links them.
++ * @no_usb3_tunnel: The USB3 adapters of the host router lead to no running
++ *		    controller: no USB3 tunnel is created.
+  * @usb3_resume_deferred: The USB3 tunnels are not re-activated when the
+  *			  domain resumes in the noirq phase, and none is
+  *			  created from then on. The controller they lead to
+@@ -540,6 +542,7 @@ struct tb_nhi {
+ 	bool going_away;
+ 	bool iommu_dma_protection;
+ 	bool native_ports_ordered;
++	bool no_usb3_tunnel;
+ 	bool usb3_resume_deferred;
+ 	struct work_struct interrupt_work;
+ 	u32 hop_count;
 -- 
 2.56.1
 
