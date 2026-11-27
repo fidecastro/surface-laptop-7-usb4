@@ -19,8 +19,9 @@ All of it is from 2026-11-27. Raw captures are kept off this repository.
 | PCIe tunnel, both Radeon functions enumerated, HD Audio header `0x01005001` | yes | yes |
 | Unplug with the PCIe tunnel up, native USB 3 afterwards | yes | yes |
 | USB controller bound during the session, dock's USB 2 devices enumerate | yes | yes |
-| USB3 tunnel, SuperSpeed devices enumerate | yes | not run |
-| Traffic through the USB3 tunnel | yes, with U2 kept off on the tunnelled link | not run |
+| USB3 tunnel, SuperSpeed devices enumerate | yes | yes |
+| Traffic through the USB3 tunnel, U2 kept off on the tunnelled link | yes | yes |
+| PCIe and USB3 tunnels together, and unplug with both up | yes | yes |
 | A driver bound to the graphics card | not attempted | not attempted |
 
 ## Runs
@@ -44,6 +45,9 @@ All of it is from 2026-11-27. Raw captures are kept off this repository.
 | 15 | `7b63ba0` | hinge | as 14, with `usb3_lpm_permit` cleared on every port of the path as it appears | No reset. Link stays in U0. Adapter interface up at 1 Gb/s: pings without loss, an HTTP download, zero interface errors. Unplug under traffic clean; native USB 3 and traffic afterwards |
 | 16 | `d5e1a8d` | hinge | clock vote by default; the controller reports the link as tunnelled; no userspace aid | No reset. Link reported "tunneled over USB4 link": U1 disabled on it, U2 enabled. **Stalls** as in run 14, root port in U2. Unplug clean |
 | 17 | `d5e1a8d` | hinge | as 16 with `usbcore.tunnel_no_u2=1` | U1 and U2 disabled on the tunnelled link only; the links below keep both. Adapter's driver binds. Root link in U0 through 35 s idle; then pings without loss, an HTTP download, zero errors. Unplug under traffic clean. A device plugged straight in afterwards is reported native and keeps U1 and U2 |
+| 18 | `1e8ad60` | hinge | no parameter for U2: the rule is an xHCI quirk set for this controller | Rule applies by itself: U1 and U2 off on the tunnelled link only. Traffic after 30 s idle, no loss, no errors |
+| 19 | `1e8ad60` | hinge | same attachment, `allow_uncontained=1`, dock authorised | PCIe tunnel alongside the USB3 tunnel: both Radeon functions enumerated and held, header `0x01005001`, USB 3 traffic continues without loss. Unplug with both tunnels up clean, about 1 s |
+| 20 | `1e8ad60` | trackpad | as 18, then as 19 | First USB3 tunnel on this port. Same results as the hinge side in both parts. Unplug with both tunnels up clean |
 
 ## Measurements worth keeping
 

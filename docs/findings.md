@@ -49,7 +49,7 @@ So this router's tunnelled USB3 link does not come back from U2. Why is not
 known. Keeping it out of U2 is a workaround, at the cost of that link never
 sleeping while a dock is attached.
 
-In the driver (patch 0021, not yet run on hardware in this form): the USB
+In the driver (patch 0021, run on both ports): the USB
 controller's driver sets an xHCI quirk when the router named by its
 `usb4-host-interface` is an X1E80100 one, and the xHCI driver then declines
 U2 for a device on a root port whose link is reported as tunnelled. No
