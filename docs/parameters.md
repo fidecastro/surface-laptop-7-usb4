@@ -26,12 +26,6 @@ it starts must be set before the dock is plugged in.
 | `allow_uncontained` | N | Start a tunnelled root that has no IOMMU. Every endpoint below it is then held: no driver, bus mastering off |
 | `hold_test` | N, read-only | With the device-tree property `qcom,usb4-hold-test` on another PCI host, apply the same hold there. For tests in an emulator |
 
-## `usbcore`
-
-| Parameter | Default | Meaning |
-| --- | --- | --- |
-| `tunnel_no_u2` | N | Do not enable U2 on a USB3 link that is reported as tunnelled over USB4 (U1 is never enabled there). The links below it keep their policy. A bring-up aid; not yet run on hardware |
-
 ## Kernel command line of the test boot entry
 
 `thunderbolt.dyndbg=+p thunderbolt_qcom.dyndbg=+p pcie_qcom_usb4.dyndbg=+p`

@@ -46,9 +46,14 @@ the link stays in U0 through idle and traffic passes. A native link keeps
 its power management with the switch on.
 
 So this router's tunnelled USB3 link does not come back from U2. Why is not
-known. The switch is a workaround, at the cost of that link never sleeping
-while a dock is attached, and it is still an opt-in parameter of the USB
-core where it should be a property of this controller.
+known. Keeping it out of U2 is a workaround, at the cost of that link never
+sleeping while a dock is attached.
+
+In the driver (patch 0021, not yet run on hardware in this form): the USB
+controller's driver sets an xHCI quirk when the router named by its
+`usb4-host-interface` is an X1E80100 one, and the xHCI driver then declines
+U2 for a device on a root port whose link is reported as tunnelled. No
+parameter, and nothing changes for a native link or another platform.
 
 ## 3. No USB behind the dock at all: the controller was unbound
 
