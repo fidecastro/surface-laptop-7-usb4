@@ -22,11 +22,11 @@ that device do unprotected DMA.
 Assisted-by: OpenAI Codex
 Assisted-by: Claude Fable 5.2
 ---
- drivers/pci/controller/dwc/pcie-qcom-usb4.c | 134 +++++++++++++++++---
- 1 file changed, 115 insertions(+), 19 deletions(-)
+ drivers/pci/controller/dwc/pcie-qcom-usb4.c | 141 +++++++++++++++++---
+ 1 file changed, 122 insertions(+), 19 deletions(-)
 
 diff --git a/drivers/pci/controller/dwc/pcie-qcom-usb4.c b/drivers/pci/controller/dwc/pcie-qcom-usb4.c
-index d43d83325..e017e7852 100644
+index d43d83325..aedb0c6c9 100644
 --- a/drivers/pci/controller/dwc/pcie-qcom-usb4.c
 +++ b/drivers/pci/controller/dwc/pcie-qcom-usb4.c
 @@ -2,7 +2,7 @@
@@ -243,18 +243,19 @@ index d43d83325..e017e7852 100644
  	{ }
  };
  MODULE_DEVICE_TABLE(of, qcom_usb4_pcie_of_match);
-@@ -847,3 +909,37 @@ static void qcom_usb4_pcie_no_bus_reset(struct pci_dev *dev)
+@@ -847,3 +909,44 @@ static void qcom_usb4_pcie_no_bus_reset(struct pci_dev *dev)
  		dev->dev_flags |= PCI_DEV_FLAGS_NO_BUS_RESET;
  }
  DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_QCOM, PCI_ANY_ID, qcom_usb4_pcie_no_bus_reset);
 +
 +/*
-+ * Below a root complex that was started without an IOMMU, a device that is
-+ * not a bridge gets a driver override no driver answers to, so nothing binds
-+ * to it by itself, and is left with bus mastering off: it then cannot reach
-+ * memory. Bridges keep their drivers, the port services among them, and their
-+ * bus mastering, which only lets them forward: a switch may refuse memory
-+ * requests to what is below it without. Clearing the override in sysfs and
++ * Below a root complex that was started without an IOMMU, every device that
++ * is not a PCI Express port gets a driver override no driver answers to, so
++ * nothing binds to it by itself, and is left with bus mastering off. That
++ * keeps a device that honours its command register from reaching memory; it
++ * does not contain a hostile one. The ports keep their driver and their bus
++ * mastering, which lets them forward: a switch may refuse memory requests to
++ * what is below it without. Clearing the override in sysfs and
 + * binding a driver is the administrator's decision to let that one device
 + * read and write all of memory.
 + */
@@ -264,8 +265,14 @@ index d43d83325..e017e7852 100644
 +	struct qcom_usb4_pcie *pcie;
 +	u16 cmd;
 +
-+	if (!host || host->driver != &qcom_usb4_pcie_driver.driver ||
-+	    pci_is_bridge(dev))
++	if (!host || host->driver != &qcom_usb4_pcie_driver.driver)
++		return;
++	/* Only what the port driver binds to is let through. */
++	if (pci_is_pcie(dev) && dev->hdr_type == PCI_HEADER_TYPE_BRIDGE &&
++	    (dev->class >> 8) == PCI_CLASS_BRIDGE_PCI &&
++	    (pci_pcie_type(dev) == PCI_EXP_TYPE_ROOT_PORT ||
++	     pci_pcie_type(dev) == PCI_EXP_TYPE_UPSTREAM ||
++	     pci_pcie_type(dev) == PCI_EXP_TYPE_DOWNSTREAM))
 +		return;
 +	pcie = dev_get_drvdata(host);
 +	if (!pcie || !pcie->uncontained)

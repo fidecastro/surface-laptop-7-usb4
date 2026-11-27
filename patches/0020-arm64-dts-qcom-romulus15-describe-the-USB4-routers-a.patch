@@ -7,8 +7,8 @@ Subject: [PATCH] arm64: dts: qcom: romulus15: describe the USB4 routers and
 Add both USB4 host routers of the Surface Laptop 7 (15 inch), the root
 complexes they tunnel PCIe into, the sideband pads, and the second
 port's USB4 PHY resources. The Type-C connector ports get a second
-endpoint so that the routers are told of a USB4 partner, and the USB
-controllers name the router that takes over their port.
+endpoint so that the routers are told of a USB4 partner, and each router
+names the USB controller it takes the port from.
 
 Addresses, interrupts, windows and stream IDs are those of the ACPI
 tables; the pad settings and clock order are those the routers were
@@ -27,8 +27,8 @@ Assisted-by: OpenAI Codex
 Assisted-by: Claude Fable 5.2
 ---
  .../dts/qcom/x1e80100-microsoft-romulus.dtsi  |  14 +-
- .../dts/qcom/x1e80100-microsoft-romulus15.dts | 477 ++++++++++++++++++
- 2 files changed, 487 insertions(+), 4 deletions(-)
+ .../dts/qcom/x1e80100-microsoft-romulus15.dts | 470 ++++++++++++++++++
+ 2 files changed, 480 insertions(+), 4 deletions(-)
 
 diff --git a/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus.dtsi b/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus.dtsi
 index 0eee89005..1088400f2 100644
@@ -67,7 +67,7 @@ index 0eee89005..1088400f2 100644
  					};
  				};
 diff --git a/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus15.dts b/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus15.dts
-index 14146e242..6960dfdfd 100644
+index 14146e242..bc8ddcbf8 100644
 --- a/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus15.dts
 +++ b/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus15.dts
 @@ -5,6 +5,8 @@
@@ -79,7 +79,7 @@ index 14146e242..6960dfdfd 100644
  #include "x1e80100-microsoft-romulus.dtsi"
  
  / {
-@@ -25,3 +27,478 @@ &usb_1_ss0_qmpphy {
+@@ -25,3 +27,471 @@ &usb_1_ss0_qmpphy {
  		 <&gcc GCC_USB4_0_PHY_P2RR2P_PIPE_CLK>;
  	clock-names = "aux", "ref", "com_aux", "usb3_pipe", "p2rr2p_pipe";
  };
@@ -98,15 +98,6 @@ index 14146e242..6960dfdfd 100644
 +		 <&gcc GCC_USB3_SEC_PHY_PIPE_CLK>,
 +		 <&gcc GCC_USB4_1_PHY_P2RR2P_PIPE_CLK>;
 +	clock-names = "aux", "ref", "com_aux", "usb3_pipe", "p2rr2p_pipe";
-+};
-+
-+/* The USB controllers whose ports the routers take over. */
-+&usb_1_ss0 {
-+	usb4-host-interface = <&usb4_0>;
-+};
-+
-+&usb_1_ss1 {
-+	usb4-host-interface = <&usb4_1>;
 +};
 +
 +/* The Type-C driver tells the routers of a USB4 partner as well. */
@@ -175,6 +166,8 @@ index 14146e242..6960dfdfd 100644
 +
 +		qcom,tcsr = <&tcsr>;
 +		qcom,router-index = <0>;
++		/* The USB controller this router takes the port from. */
++		qcom,native-usb = <&usb_1_ss0>;
 +		/* Extracted from the machine's own Windows driver; not distributed. */
 +		firmware-name = "qcom/x1e80100/microsoft/Romulus/usb4-router.bin";
 +
@@ -284,7 +277,6 @@ index 14146e242..6960dfdfd 100644
 +				ranges;
 +
 +				external-facing;
-+				usb4-host-interface = <&usb4_0>;
 +			};
 +		};
 +	};
@@ -339,6 +331,8 @@ index 14146e242..6960dfdfd 100644
 +
 +		qcom,tcsr = <&tcsr>;
 +		qcom,router-index = <1>;
++		/* The USB controller this router takes the port from. */
++		qcom,native-usb = <&usb_1_ss1>;
 +		/* Extracted from the machine's own Windows driver; not distributed. */
 +		firmware-name = "qcom/x1e80100/microsoft/Romulus/usb4-router.bin";
 +
@@ -447,7 +441,6 @@ index 14146e242..6960dfdfd 100644
 +				ranges;
 +
 +				external-facing;
-+				usb4-host-interface = <&usb4_1>;
 +			};
 +		};
 +	};

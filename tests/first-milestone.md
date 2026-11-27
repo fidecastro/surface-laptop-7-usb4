@@ -18,6 +18,10 @@ Expected with no dock: both `…usb4` platform devices bound to
 `qcom-usb4-host`, both USB controllers bound, no Thunderbolt domain. A USB
 stick and a DisplayPort monitor work on both ports as before.
 
+If a router is not bound, stop here and boot the normal entry. With this
+device tree the Type-C driver waits for both routers, so plug orientation
+and DisplayPort alternate mode do not work on either port until they are.
+
 ## Hinge-side port
 
 1. Plug the dock in. Wait ten seconds.

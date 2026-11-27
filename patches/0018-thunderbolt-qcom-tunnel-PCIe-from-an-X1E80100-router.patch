@@ -10,7 +10,7 @@ on, so wait a fixed time for the connection manager's paths instead of
 reading them, and do not require the router to hold that domain.
 
 Also leave the MCU event interrupt unrequested there, since it is never
-enabled, and return the sideband pads to an optional "idle" pin state
+enabled, and return the sideband pads to an optional "stopped" pin state
 when a router stops.
 
 Assisted-by: Claude Fable 5.2
@@ -21,10 +21,10 @@ Assisted-by: Claude Fable 5.2
  3 files changed, 50 insertions(+), 10 deletions(-)
 
 diff --git a/drivers/thunderbolt/qcom-usb4-host.c b/drivers/thunderbolt/qcom-usb4-host.c
-index 3d6f099e4..68027766a 100644
+index 89120b9c3..2bb159626 100644
 --- a/drivers/thunderbolt/qcom-usb4-host.c
 +++ b/drivers/thunderbolt/qcom-usb4-host.c
-@@ -245,6 +245,7 @@ struct qcom_usb4_host {
+@@ -247,6 +247,7 @@ struct qcom_usb4_host {
  	struct reset_control *dp_reset;
  	struct pinctrl *pinctrl;
  	struct pinctrl_state *pins[QCOM_USB4_PIN_COUNT];
@@ -32,7 +32,7 @@ index 3d6f099e4..68027766a 100644
  	struct regmap *tcsr;
  	struct phy *phy;
  	/* The power domains of a router with more than one, else NULL. */
-@@ -959,6 +960,11 @@ static void qcom_usb4_host_stop_hardware(struct qcom_usb4_host *host)
+@@ -981,6 +982,11 @@ static void qcom_usb4_host_stop_hardware(struct qcom_usb4_host *host)
  		if (ret)
  			dev_warn(host->dev, "router reset assert at stop failed: %d\n", ret);
  	}
@@ -44,7 +44,7 @@ index 3d6f099e4..68027766a 100644
  	/*
  	 * Nothing is left running; a repeated stop has nothing to undo. A
  	 * failed X1E80100 start is undone as far as a completed one.
-@@ -1052,9 +1058,12 @@ static int qcom_usb4_host_get_resources(struct qcom_usb4_host *host)
+@@ -1074,9 +1080,12 @@ static int qcom_usb4_host_get_resources(struct qcom_usb4_host *host)
  	host->nhi_irq = platform_get_irq_byname(pdev, "nhi");
  	if (host->nhi_irq < 0)
  		return host->nhi_irq;
@@ -60,7 +60,7 @@ index 3d6f099e4..68027766a 100644
  
  	host->num_clks = devm_clk_bulk_get_all(dev, &host->clks);
  	if (host->num_clks <= 0)
-@@ -1088,6 +1097,10 @@ static int qcom_usb4_host_get_resources(struct qcom_usb4_host *host)
+@@ -1110,6 +1119,10 @@ static int qcom_usb4_host_get_resources(struct qcom_usb4_host *host)
  			return dev_err_probe(dev, PTR_ERR(host->pins[i]),
  					     "pinctrl state %s\n", qcom_usb4_pin_names[i]);
  	}
@@ -71,7 +71,7 @@ index 3d6f099e4..68027766a 100644
  
  	host->tcsr = syscon_regmap_lookup_by_phandle(dev->of_node, "qcom,tcsr");
  	if (IS_ERR(host->tcsr))
-@@ -2030,7 +2043,8 @@ static int qcom_usb4_host_probe(struct platform_device *pdev)
+@@ -2085,7 +2098,8 @@ static int qcom_usb4_host_probe(struct platform_device *pdev)
  				  host->desc->layout == QCOM_USB4_MCU_V2,
  				  host->pds &&
  				  of_property_match_string(dev->of_node, "power-domain-names",
@@ -81,7 +81,7 @@ index 3d6f099e4..68027766a 100644
  	if (ret)
  		return dev_err_probe(dev, ret, "tunnelled PCIe root complex\n");
  	ret = qcom_usb4_host_link_controller(host);
-@@ -2081,7 +2095,8 @@ static int qcom_usb4_host_probe(struct platform_device *pdev)
+@@ -2136,7 +2150,8 @@ static int qcom_usb4_host_probe(struct platform_device *pdev)
  		host->fw->size, host->serial);
  
  	/* Not suspended: the router is halted and warm-started in the noirq phase. */
