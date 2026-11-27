@@ -1,0 +1,119 @@
+# Findings
+
+What was wrong, how it was found and what the driver does about it. The
+runs are in [hardware-results.md](hardware-results.md).
+
+## 1. The reset when a USB3 tunnel starts: an unvoted clock
+
+Activating a USB3 tunnel reset the laptop within about 50 ms of the enable
+of the host router's USB3 adapter. It did so with the port's USB controller
+unbound and, later, with it bound and awake, at the same point.
+
+The laptop's firmware power description for the port lists, among fifty
+items, a router-side USB PIPE clock (`GCC_USB4_0_PHY_USB_PIPE_CLK`, and
+`_1_` for the other port). Nothing in Linux enabled it. Its branch reports
+"running" once the USB controller is bound, with its enable bit clear, so it
+looked alive.
+
+With the clock enabled through the clock framework before the first USB3
+tunnel is asked for, the tunnel activates. Two runs without the vote reset;
+two with it did not.
+
+In the driver: the router node names the clock as `usb_pipe`; it is left out
+of the clocks the router starts with, enabled before the domain is asked for
+its USB3 tunnels and released after the session. If it cannot be had, no
+USB3 tunnel is created. `usb_pipe_vote=0` turns the vote off, to compare.
+
+The firmware lists more that Linux does not vote for (router-side DP, PCIe
+PIPE and P2RR2P clocks, regulators, interconnect paths). None has been
+shown to matter yet. It is the first place to look for the next fault.
+
+## 2. The stall two seconds after the tunnel comes up: U1/U2
+
+With the tunnel up the SuperSpeed devices enumerate, and about two seconds
+later requests to them time out (`Failed to set U1 timeout to 0x0, error
+code -110`); the root port reports link state U2 and stays there.
+
+With USB 3 link power management not permitted on any port of the path,
+from the moment each port appears, the link stays in U0 and traffic passes.
+
+Not yet known: which link fails to leave U2. The test turned power
+management off on the tunnelled root link and on every link below it at
+once. The kernel already has a rule for a link reported as tunnelled (no
+U1, U2 allowed); the board description did not report the link as tunnelled.
+Build `d5e1a8d` adds that report and an opt-in `usbcore.tunnel_no_u2` to
+test the root link alone.
+
+## 3. No USB behind the dock at all: the controller was unbound
+
+The router start that is known to work runs with the port's USB controller
+unbound, and the first driver left it unbound for the whole session. So
+nothing behind a dock could appear over USB, and a USB3 tunnel led to a
+controller that was not there.
+
+Now (`native_handoff=1`) the start is unchanged and the controller is bound
+again once the router is up, before the Thunderbolt domain is registered.
+The PHY driver only counts it: it is neither programmed nor stopped for it.
+Before the router stops, the controller is unbound, and the PHY closes its
+lanes to further users in the same step in which it finds none. If one
+remains, nothing of the router is stopped; the stop is retried on every
+Type-C event, on unbinds at the controller and every two seconds, and the
+port is handed back when it completes. System sleep is refused meanwhile.
+
+USB3 tunnels are not created when the domain starts. They wait until the
+xHCI of the same session is bound and resumed.
+
+Binding the controller pulses its block reset with the router running; the
+router keeps answering (the dock is discovered afterwards).
+
+## 4. Unplug stalls the whole machine: MSIs through the GIC ITS
+
+The first board description mapped the tunnelled roots' MSIs to the GIC ITS.
+On unplug the ITS command queue stopped ("ITS queue timeout", first on a
+MAPD), and every interrupt operation in the system then waited out a
+timeout.
+
+At EL1 the hinge-side root has its own MSI interrupts (SPI 655, 657, 664,
+668, 348, 349, 351, 702; link-down 167), as Qualcomm assigns them. The
+board description now uses those and the DesignWare core's own MSI
+controller. Neither root is mapped to the ITS.
+
+## 5. Unplug deadlocks on the trackpad side: shared INTx and hotplug
+
+The MSI and link-down interrupts of the trackpad-side root are not known, so
+it runs on INTx. The root port's threaded hotplug handler then shares its
+line with the bandwidth notification of a port below it, and removing that
+port from the handler waits for the handler itself.
+
+That root now has native PCIe hotplug off; the glue removes the devices when
+the router stops. This is a workaround for the missing interrupts. A
+read-only poll of the GIC distributor at an unplug showed no unknown line.
+
+## 6. No IOMMU for tunnelled devices
+
+At EL1 the firmware keeps the PCIe IOMMU. The tunnelled root starts only
+with `pcie_qcom_usb4.allow_uncontained=1`, and every endpoint below it is
+then held: no driver, bus mastering off. With an IOMMU each function would
+be released once it is seen to be translated. Holding a card stops a
+compliant card. It does not stop a hostile device.
+
+## Smaller things
+
+- The tunnelled root does not train on its first attempt; the glue retries
+  and it does.
+- Lane bonding sometimes drops the link once before two lanes hold.
+- Without a link-down interrupt the trackpad-side root never marks its
+  address space blocked, so its removal runs against a dead tunnel.
+- The boot clock is hours off until NTP on this kernel base.
+- A black login screen appears on the test boot entry only. Not
+  investigated.
+
+## How the faults were found
+
+- Two trace parameters name each start-up and tunnel-activation step before
+  it runs and wait a set time, and a follower writes the kernel log to disk
+  line by line. The last line on disk after a reset names the step.
+- Before each revision ran on the laptop, the lifecycle code was exercised
+  in an emulated ARM64 guest with modelled hardware. That found four
+  defects in the stop and retry paths that never reached the laptop.
+- Each hardware comparison changed one thing.

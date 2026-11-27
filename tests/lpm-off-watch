@@ -1,0 +1,25 @@
+#!/bin/bash
+# Clear usb3_lpm_permit on every port below one USB controller's xHCI as soon
+# as the port appears, so that no link there ever enters U1 or U2. A test aid
+# for USB3 tunnels; see docs/findings.md. Run as root, before the plug.
+#
+# Usage: lpm-off-watch <controller, e.g. a600000.usb> [seconds, default 900]
+#
+# find -P does not follow the driver symlinks into other controllers.
+ctrl=${1:?controller device name, e.g. a600000.usb}
+end=$((SECONDS + ${2:-900}))
+base=/sys/devices/platform/soc@0/$ctrl
+[ -d "$base" ] || { echo "no such controller: $base" >&2; exit 1; }
+while [ $SECONDS -lt $end ]; do
+	for x in "$base"/xhci-hcd.*; do
+		[ -d "$x" ] || continue
+		while IFS= read -r f; do
+			read -r v < "$f" 2>/dev/null || continue
+			if [ "$v" != "0" ]; then
+				echo 0 > "$f" 2>/dev/null &&
+					echo "lpm-off-watch: ${f#/sys/devices/platform/soc@0/}" > /dev/kmsg
+			fi
+		done < <(find -P "$x" -maxdepth 9 -name usb3_lpm_permit 2>/dev/null)
+	done
+	sleep 0.02
+done

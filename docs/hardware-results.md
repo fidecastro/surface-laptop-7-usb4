@@ -1,0 +1,85 @@
+# Hardware results
+
+Every run of this driver on the laptop, in order. One machine: a Surface
+Laptop 7 15" (X1E-80-100) with an AOOSTAR AG03 dock holding a Radeon Pro
+WX 2100. Test kernel `7.3.6-6-omarchy-sl7usb4`. "Build" is the commit of this
+repository the package was built from.
+
+"Hinge side" is the USB-C port nearer the hinge (router 0, USB controller
+`a600000.usb`, tunnelled PCIe root `1c28000`, PCI segment 0000). "Trackpad
+side" is the other (router 1, `a800000.usb`, `1c20000`, segment 0001).
+
+All of it is from 2026-11-27. Raw captures are kept off this repository.
+
+## Summary
+
+| What | Hinge side | Trackpad side |
+| --- | --- | --- |
+| Router starts, dock discovered by the Thunderbolt core | yes | yes |
+| PCIe tunnel, both Radeon functions enumerated, HD Audio header `0x01005001` | yes | yes |
+| Unplug with the PCIe tunnel up, native USB 3 afterwards | yes | yes |
+| USB controller bound during the session, dock's USB 2 devices enumerate | yes | yes |
+| USB3 tunnel, SuperSpeed devices enumerate | yes | not run |
+| Traffic through the USB3 tunnel | yes, with U1/U2 kept off | not run |
+| A driver bound to the graphics card | not attempted | not attempted |
+
+## Runs
+
+| # | Build | Port | Settings | Result |
+| --- | --- | --- | --- | --- |
+| 1 | `891c21f` | both | none; USB 3 hub and a DisplayPort monitor, both orientations | Native USB 3 and DP alternate mode work with the driver loaded |
+| 2 | `891c21f` | hinge | dock | **Reset** about one second after the plug; nothing captured |
+| 3 | `22165b3` | hinge | start trace | Router start completes (44 table entries, firmware running); **reset** later |
+| 4 | `bcee74b` | hinge | start and tunnel traces | **Reset** located: 51 ms after the enable of the host router's USB3 adapter (port 5), tunnel 0:5 <-> 2:20 |
+| 5 | `bcee74b` | hinge | `usb3_tunnel=0` | Dock discovered, no reset. Unplug clean, twice |
+| 6 | `bcee74b` | hinge | + `allow_uncontained=1`, dock authorised | PCIe tunnel, root complex trains on the retry, both Radeon functions enumerated and held, header `0x01005001` |
+| 7 | `bcee74b` | hinge | unplug with the PCIe tunnel up | Teardown completes, but the GIC ITS command queue stalls; machine unusable until reboot |
+| 8 | `276bff8` | hinge | as 6 and 7 | Enumeration as before; unplug **clean**; USB 3 hub at 5 Gb/s afterwards |
+| 9 | `276bff8` | trackpad | as 6 and 7 | Enumeration as on the hinge side; unplug **deadlocks** in the PCI port driver (desktop unaffected) |
+| 10 | `208107e` | trackpad | as 6 and 7 | Enumeration; unplug **clean**; USB 3 hub at 5 Gb/s afterwards. A read-only poll of the GIC distributor shows no unknown line at the unplug |
+| 11 | `dd74a45` | hinge | `native_handoff=1`, `usb3_tunnel=0`, PCIe not authorised | No reset. USB controller bound with the router up, dock discovered after it, dock's USB 2 hub enumerates. Unplug clean, USB 3 hub afterwards |
+| 12 | `dd74a45` | trackpad | as 11 | Same |
+| 13 | `dd74a45` | hinge | `native_handoff=1 usb3_tunnel=1`, hub and Ethernet adapter behind the dock | **Reset** at the same point as run 4, with the controller bound and awake |
+| 14 | `7b63ba0` | hinge | + `usb_pipe_vote=1` | **No reset.** USB3 tunnel up; dock hub at 10 Gb/s, hub at 5 Gb/s, Ethernet adapter at 5 Gb/s. Two seconds later the link is in U2 and requests time out; the adapter's driver does not bind. Unplug clean |
+| 15 | `7b63ba0` | hinge | as 14, with `usb3_lpm_permit` cleared on every port of the path as it appears | No reset. Link stays in U0. Adapter interface up at 1 Gb/s: pings without loss, an HTTP download, zero interface errors. Unplug under traffic clean; native USB 3 and traffic afterwards |
+
+## Measurements worth keeping
+
+**Router start.** All 44 entries of the start-up table run; the firmware
+reports its shared memory at `0xb3b0`; the NHI has three paths. Host router
+`5c6:938`, adapters 1 (NHI), 2 and 3 (lane), 4 (PCIe), 5 (USB3), 6 and 7 (DP).
+The dock is `8087:5786`, 20 Gb/s per lane, two lanes after bonding. The
+retimers on both sides are PS8830 (`0x1da0:0x8830`). One "RX overflow for
+ring 0" appears in every run, and "failed to enable CL states".
+
+**PCIe.** The tunnelled root is `17cb:0111`; the dock's switch is four
+`8086:5786` ports; the card is `1002:6995` with audio `1002:aae0`. BAR0 of
+the card, 256 MiB, is assigned above 4 GiB. No I/O window. The upstream port
+reports 2.5 GT/s x4, which is how tunnelled PCIe ports report themselves.
+The root complex does not train on its first attempt ("root port reports no
+card", "tunnelled link did not train (LTSSM 0x100)") and does on the glue's
+retry, every time.
+
+**Teardown times.** Unplug to native USB controller back: about 3 s on the
+hinge side with a PCIe tunnel, 0.5 s on the trackpad side, 40 ms with only
+the USB controller to hand back.
+
+**PIPE clocks of the USB controller** (selector at GCC `0x39070`, branch of
+the native PHY's PIPE clock at `0x39068`, branch of the router's USB PIPE
+clock at `0x9f0a4`; trackpad side `0xa1070`, `0xa1068`, `0x2b0a4`):
+
+| Point in a session | Selector | Native branch | Router branch |
+| --- | --- | --- | --- |
+| Native, before | 0 | `0x1` | `0x80000000` |
+| Router up, controller unbound | 0 | `0x1` | `0x80000000` |
+| Controller bound | 0 | `0x1` | `0x0` |
+| Router USB PIPE clock voted for | 0 | `0x1` | `0x1` |
+| Native, after | 0 | `0x1` | `0x80000000` |
+
+Identical on both ports. The selector never moves. The router branch's
+"off" status clears when the controller is bound, without a vote.
+
+**USB3 tunnel activation (run 14).** Both paths and their credits complete
+on both routers; the host adapter write returns 0; the dock adapter write
+returns 0 one quarter of a millisecond after it is issued; the dock's hub
+enumerates 250 ms later.

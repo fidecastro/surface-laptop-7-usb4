@@ -5,8 +5,10 @@ of the graphics card are enumerated with no driver bound and bus mastering
 off, and unplugging gives the port back to native USB. First on the
 hinge-side port, then on the trackpad-side port.
 
-Nothing here has run on hardware yet. A failure is expected to be a hang or
-a reset that a power cycle clears. Nothing writes flash.
+Passed on both ports on 2026-11-27, build `208107e` (see
+[../docs/hardware-results.md](../docs/hardware-results.md), runs 5 to 10).
+The failures met on the way were a reset and two unplug faults, all cleared
+by a reboot. Nothing writes flash.
 
 ## Before
 

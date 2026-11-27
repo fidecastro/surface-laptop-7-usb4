@@ -1,6 +1,7 @@
 # USB4 on the Surface Laptop 7 (Snapdragon X Elite) under Linux
 
-Work in progress. Nothing here is installable yet.
+Work in progress, for one laptop. It builds a test kernel that installs
+beside the stock one; it is not something to run day to day yet.
 
 The goal is USB4 with PCIe tunnelling on the Microsoft Surface Laptop 7 15"
 (`microsoft,romulus15`, X1E-80-100), far enough to run an external GPU in a
@@ -16,10 +17,10 @@ kernel fork and not a separate driver.
 
 | Directory | Contents |
 | --- | --- |
-| `patches/` | Kernel patches, applied after Omarchy's own series |
-| `dts/` | Device-tree additions for the two USB4 ports |
-| `scripts/` | Build, install and firmware-extraction helpers |
-| `tests/` | What each milestone must show on hardware, and the recorded results |
+| `patches/` | The kernel patch series, and `BASE`, the Omarchy recipe it applies to. The board description of the two USB4 ports is patch 0020 |
+| `scripts/` | Build the test kernel package; install it beside the stock kernel |
+| `tests/` | The procedure for each milestone, and the aids the procedures use |
+| `docs/` | [Hardware results](docs/hardware-results.md), run by run; [findings](docs/findings.md), what was wrong and what the driver does about it; [parameters](docs/parameters.md) |
 
 ## Status
 
@@ -46,6 +47,10 @@ its power-management part is not yet in the driver; and the trackpad-side
 root complex runs on INTx with native hotplug off because its MSI and
 link-down interrupts are not known.
 
+Milestones are tagged: `m1-pcie-enumeration` (`208107e`),
+`m2-usb-controller-handoff` (`dd74a45`), `m3-usb3-traffic` (`7b63ba0`). Each
+tag is the build that ran on the laptop for that result.
+
 ## Building and installing
 
 ```
@@ -71,7 +76,9 @@ that file.
 
 **Firmware.** The router needs a firmware image that ships inside the
 laptop's Windows driver package. It cannot be redistributed and is not in
-this repository. A script will extract it from your own copy.
+this repository; the installer takes the path of your own copy. It is
+loaded into the router's memory at each start and nothing is written to
+flash.
 
 **DMA protection.** On this laptop's normal boot (EL1) the firmware keeps the
 PCIe IOMMU to itself, so a tunnelled device is not confined by an IOMMU.
@@ -86,7 +93,9 @@ and bus mastering stays off on tunnelled endpoints unless explicitly enabled.
   [omacom/omarchy-pkgs](https://github.com/omacom/omarchy-pkgs), which this
   work extends.
 - Konrad Dybcio's Hamoa USB4 PHY series.
-- Bench bring-up on the Surface done with OpenAI Codex; driver integration
-  with Claude Fable 5.2.
+- Bench bring-up on the Surface, the firmware-table analysis behind the
+  clock finding, and review and emulator testing of every revision of the
+  lifecycle code: OpenAI Codex. Driver integration and the hardware runs
+  recorded here: Claude Fable 5.2.
 
 Kernel patches are licensed GPL-2.0-only, like the code they modify.
