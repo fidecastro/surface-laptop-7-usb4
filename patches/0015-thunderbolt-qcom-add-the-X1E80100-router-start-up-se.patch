@@ -26,20 +26,20 @@ is accepted, by size and SHA-256. There is no warm restart.
 Assisted-by: OpenAI Codex
 Assisted-by: Claude Fable 5.2
 ---
- drivers/thunderbolt/Kconfig             |  12 +-
+ drivers/thunderbolt/Kconfig             |  13 ++-
  drivers/thunderbolt/qcom-usb4-drom.c    |  20 +++-
  drivers/thunderbolt/qcom-usb4-drom.h    |   2 +
  drivers/thunderbolt/qcom-usb4-mcu.c     |  51 +++++++++
  drivers/thunderbolt/qcom-usb4-mcu.h     |   7 ++
  drivers/thunderbolt/qcom-usb4-startup.c | 141 +++++++++++++++++++++++-
  drivers/thunderbolt/qcom-usb4-startup.h |  21 ++++
- 7 files changed, 250 insertions(+), 4 deletions(-)
+ 7 files changed, 251 insertions(+), 4 deletions(-)
 
 diff --git a/drivers/thunderbolt/Kconfig b/drivers/thunderbolt/Kconfig
-index 62c43c62d..c01b4890d 100644
+index 62c43c62d..770c55567 100644
 --- a/drivers/thunderbolt/Kconfig
 +++ b/drivers/thunderbolt/Kconfig
-@@ -87,11 +87,14 @@ config USB4_STREAM
+@@ -87,11 +87,15 @@ config USB4_STREAM
  	  called thunderbolt_stream.
  
  config USB4_QCOM
@@ -52,11 +52,12 @@ index 62c43c62d..c01b4890d 100644
 +	depends on CLK_GLYMUR_GCC || CLK_X1E80100_GCC
 +	depends on CLK_GLYMUR_GCC || !CLK_GLYMUR_GCC
 +	depends on CLK_X1E80100_GCC || !CLK_X1E80100_GCC
++	depends on PHY_QCOM_QMP_COMBO || !PHY_QCOM_QMP_COMBO
 +	select CRYPTO_LIB_SHA256
  	depends on DRM_MSM
  	depends on TYPEC
  	depends on USB_ROLE_SWITCH || !USB_ROLE_SWITCH
-@@ -108,6 +111,11 @@ config USB4_QCOM
+@@ -108,6 +112,11 @@ config USB4_QCOM
  	  (retimer, preset) are those of the Surface Laptop 8, and it has
  	  been tested only on that machine.
  
