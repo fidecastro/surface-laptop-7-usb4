@@ -15,10 +15,10 @@ when a router stops.
 
 Assisted-by: Claude Fable 5.2
 ---
- drivers/thunderbolt/qcom-usb4-host.c | 70 +++++++++++++++++++++++-----
- drivers/thunderbolt/qcom-usb4-pcie.c | 30 ++++++++++--
- drivers/thunderbolt/qcom-usb4-pcie.h |  5 +-
- 3 files changed, 88 insertions(+), 17 deletions(-)
+ drivers/thunderbolt/qcom-usb4-host.c | 70 ++++++++++++++++++++++-----
+ drivers/thunderbolt/qcom-usb4-pcie.c | 71 ++++++++++++++++++++++++++--
+ drivers/thunderbolt/qcom-usb4-pcie.h |  7 ++-
+ 3 files changed, 130 insertions(+), 18 deletions(-)
 
 diff --git a/drivers/thunderbolt/qcom-usb4-host.c b/drivers/thunderbolt/qcom-usb4-host.c
 index 89120b9c3..40c5c5885 100644
@@ -185,7 +185,7 @@ index 89120b9c3..40c5c5885 100644
  
  static const struct of_device_id qcom_usb4_host_of_match[] = {
 diff --git a/drivers/thunderbolt/qcom-usb4-pcie.c b/drivers/thunderbolt/qcom-usb4-pcie.c
-index 4706843ab..a62054d70 100644
+index 4706843ab..6dfe13f8a 100644
 --- a/drivers/thunderbolt/qcom-usb4-pcie.c
 +++ b/drivers/thunderbolt/qcom-usb4-pcie.c
 @@ -66,6 +66,8 @@
@@ -215,7 +215,41 @@ index 4706843ab..a62054d70 100644
  	for (;;) {
  		if (!qcom_usb4_pcie_wanted(pcie) || qcom_usb4_pcie_asleep(pcie))
  			return false;
-@@ -221,7 +234,7 @@ static void qcom_usb4_pcie_work(struct work_struct *work)
+@@ -197,6 +210,33 @@ static bool qcom_usb4_pcie_wait_tunnel(struct qcom_usb4_pcie *pcie)
+ 	return true;
+ }
+ 
++/*
++ * The IOMMU the root complex's node maps its requesters to has no driver
++ * yet. A root complex started now would have its devices looked at, and
++ * held for good, before any of them could be given a domain; and the supplier
++ * named by "iommu-map" is not one the driver core waits for. So the root
++ * complex is not created until that driver is bound, and the notifier below
++ * runs the work again when it is.
++ */
++static bool qcom_usb4_pcie_iommu_pending(struct qcom_usb4_pcie *pcie)
++{
++	struct platform_device *iommu;
++	struct device_node *np;
++	bool pending = true;
++	u32 map[4];
++
++	if (of_property_read_u32_array(pcie->np, "iommu-map", map, ARRAY_SIZE(map)))
++		return false;
++	np = of_find_node_by_phandle(map[1]);
++	iommu = np ? of_find_device_by_node(np) : NULL;
++	of_node_put(np);
++	if (iommu) {
++		pending = !device_is_bound(&iommu->dev);
++		put_device(&iommu->dev);
++	}
++	return pending;
++}
++
+ /*
+  * Bring the root complex into line with the tunnels: create it when the first
+  * one exists, remove it when the last one is gone. The connection manager
+@@ -221,7 +261,7 @@ static void qcom_usb4_pcie_work(struct work_struct *work)
  		pcie->attempts = 0;
  		pcie->lost = false;
  		/* The router's registers are gone with a router that stopped. */
@@ -224,7 +258,35 @@ index 4706843ab..a62054d70 100644
  			writel(QCOM_USB4_PCIE_EVENT_ALL,
  			       pcie->router + QCOM_USB4_PCIE_EVENT_CLEAR);
  		goto out;
-@@ -441,23 +454,32 @@ static void qcom_usb4_pcie_unregister_nb(void *nb)
+@@ -236,7 +276,16 @@ static void qcom_usb4_pcie_work(struct work_struct *work)
+ 		qcom_usb4_pcie_down(pcie);
+ 		pcie->lost = true;
+ 	}
+-	if (pcie->pdev || !qcom_usb4_pcie_wait_tunnel(pcie))
++	if (pcie->pdev)
++		goto out;
++	/* Set first: a driver that binds meanwhile then runs the work again. */
++	WRITE_ONCE(pcie->iommu_wait, true);
++	if (qcom_usb4_pcie_iommu_pending(pcie)) {
++		dev_info(pcie->dev, "tunnelled PCIe root complex waits for its IOMMU\n");
++		goto out;
++	}
++	WRITE_ONCE(pcie->iommu_wait, false);
++	if (!qcom_usb4_pcie_wait_tunnel(pcie))
+ 		goto out;
+ 
+ 	/* Probes the root complex's driver, which trains the link. */
+@@ -280,6 +329,9 @@ static int qcom_usb4_pcie_unbound(struct notifier_block *nb, unsigned long actio
+ 
+ 	if (action == BUS_NOTIFY_UNBOUND_DRIVER && pdev && data == &pdev->dev)
+ 		mod_delayed_work(system_long_wq, &pcie->work, 0);
++	/* Some driver bound: the work sees whether it was the IOMMU's. */
++	if (action == BUS_NOTIFY_BOUND_DRIVER && READ_ONCE(pcie->iommu_wait))
++		mod_delayed_work(system_long_wq, &pcie->work, 0);
+ 	return NOTIFY_DONE;
+ }
+ 
+@@ -441,23 +493,32 @@ static void qcom_usb4_pcie_unregister_nb(void *nb)
   * tunnelled.
   */
  int qcom_usb4_pcie_init(struct qcom_usb4_pcie *pcie, struct device *dev,
@@ -261,10 +323,17 @@ index 4706843ab..a62054d70 100644
  		of_node_put(pcie->np);
  		pcie->np = NULL;
 diff --git a/drivers/thunderbolt/qcom-usb4-pcie.h b/drivers/thunderbolt/qcom-usb4-pcie.h
-index f230c19d8..979368e70 100644
+index f230c19d8..154d9a186 100644
 --- a/drivers/thunderbolt/qcom-usb4-pcie.h
 +++ b/drivers/thunderbolt/qcom-usb4-pcie.h
-@@ -56,10 +56,13 @@ struct qcom_usb4_pcie {
+@@ -51,15 +51,20 @@ struct qcom_usb4_pcie {
+ 	struct notifier_block nb;
+ 	unsigned int attempts;
+ 	bool lost;
++	/* The root complex is not created until its IOMMU has a driver. */
++	bool iommu_wait;
+ 	spinlock_t state_lock;
+ 	unsigned int tunnels;
  	bool running;
  	bool halted;
  	bool asleep;
