@@ -79,6 +79,16 @@ The driver then names each start-up step and waits 50 ms before doing it, and
 the capture forces every line to disk. Plug the dock in. After the reset the
 last line of `/var/tmp/sl7-usb4-kmsg.log` names the step that did it.
 
+For a reset while a tunnel is set up, the Thunderbolt core has the same aid:
+
+```
+echo 50 | sudo tee /sys/module/thunderbolt/parameters/bringup_trace_ms
+```
+
+USB3 tunnels are off on this laptop by default, because activating one reset
+it. `echo 1 | sudo tee /sys/module/thunderbolt_qcom/parameters/usb3_tunnel`
+before plugging in allows them again, for finding out why.
+
 ## Not part of this milestone
 
 Binding `amdgpu` or the audio driver, which means unprotected DMA here;

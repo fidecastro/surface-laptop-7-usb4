@@ -29,11 +29,45 @@ Not yet run on hardware.
 Assisted-by: OpenAI Codex
 Assisted-by: Claude Fable 5.2
 ---
+ drivers/thunderbolt/path.c           |   6 +
  drivers/thunderbolt/qcom-usb4-host.c | 393 +++++++++++++++++++++++----
- drivers/thunderbolt/tb.c             |   4 +-
+ drivers/thunderbolt/tb.c             |  19 +-
+ drivers/thunderbolt/tb.h             |   7 +
+ drivers/thunderbolt/tunnel.c         |   8 +
  include/linux/thunderbolt.h          |   3 +
- 3 files changed, 345 insertions(+), 55 deletions(-)
+ 6 files changed, 381 insertions(+), 55 deletions(-)
 
+diff --git a/drivers/thunderbolt/path.c b/drivers/thunderbolt/path.c
+index b2c322e76..79b775c54 100644
+--- a/drivers/thunderbolt/path.c
++++ b/drivers/thunderbolt/path.c
+@@ -509,6 +509,7 @@ int tb_path_activate(struct tb_path *path)
+ 	for (i = path->path_length - 1; i >= 0; i--) {
+ 		if (path->hops[i].in_counter_index == -1)
+ 			continue;
++		tb_bringup_trace("clear counter, hop / port", i, path->hops[i].in_port->port);
+ 		res = tb_port_clear_counter(path->hops[i].in_port,
+ 					    path->hops[i].in_counter_index);
+ 		if (res)
+@@ -517,6 +518,7 @@ int tb_path_activate(struct tb_path *path)
+ 
+ 	/* Add non flow controlled credits. */
+ 	for (i = path->path_length - 1; i >= 0; i--) {
++		tb_bringup_trace("add NFC credits, hop / port", i, path->hops[i].in_port->port);
+ 		res = tb_port_add_nfc_credits(path->hops[i].in_port,
+ 					      path->hops[i].nfc_credits);
+ 		if (res) {
+@@ -573,6 +575,10 @@ int tb_path_activate(struct tb_path *path)
+ 
+ 		tb_port_dbg(path->hops[i].in_port, "Writing hop %d\n", i);
+ 		tb_dump_hop(&path->hops[i], &hop);
++		tb_bringup_trace("write path table entry, hop / port", i,
++				 path->hops[i].in_port->port);
++		tb_bringup_trace("  on the router at depth / hop index",
++				 path->hops[i].in_port->sw->depth, path->hops[i].in_hop_index);
+ 		res = tb_port_write(path->hops[i].in_port, &hop, TB_CFG_HOPS,
+ 				    2 * path->hops[i].in_hop_index, 2);
+ 		if (res) {
 diff --git a/drivers/thunderbolt/qcom-usb4-host.c b/drivers/thunderbolt/qcom-usb4-host.c
 index a9ecf8438..89120b9c3 100644
 --- a/drivers/thunderbolt/qcom-usb4-host.c
@@ -715,10 +749,32 @@ index a9ecf8438..89120b9c3 100644
 +MODULE_DESCRIPTION("Qualcomm Glymur and X1E80100 USB4 host router");
  MODULE_LICENSE("GPL");
 diff --git a/drivers/thunderbolt/tb.c b/drivers/thunderbolt/tb.c
-index a23bba671..0483b14c5 100644
+index a23bba671..be0672a06 100644
 --- a/drivers/thunderbolt/tb.c
 +++ b/drivers/thunderbolt/tb.c
-@@ -945,7 +945,7 @@ static int tb_tunnel_usb3(struct tb *tb, struct tb_switch *sw)
+@@ -56,6 +56,21 @@ MODULE_PARM_DESC(asym_threshold,
+ 
+ static unsigned int dp_teardown_delay = TB_DP_TEARDOWN_DELAY;
+ module_param(dp_teardown_delay, uint, 0644);
++
++static unsigned int bringup_trace_ms;
++module_param(bringup_trace_ms, uint, 0644);
++MODULE_PARM_DESC(bringup_trace_ms,
++		 "Log each tunnel activation step and wait this many ms before it (bring-up aid; default 0: off)");
++
++void tb_bringup_trace(const char *what, int a, int b)
++{
++	unsigned int ms = READ_ONCE(bringup_trace_ms);
++
++	if (!ms)
++		return;
++	pr_info("thunderbolt trace: next: %s %d %d\n", what, a, b);
++	msleep(ms);
++}
+ MODULE_PARM_DESC(dp_teardown_delay,
+ 		"delay (ms) between DP tunnel teardowns on routers that need it (default: "
+ 		__MODULE_STRING(TB_DP_TEARDOWN_DELAY) ")");
+@@ -945,7 +960,7 @@ static int tb_tunnel_usb3(struct tb *tb, struct tb_switch *sw)
  	struct tb_cm *tcm = tb_priv(tb);
  	struct tb_tunnel *tunnel;
  
@@ -727,7 +783,7 @@ index a23bba671..0483b14c5 100644
  		tb_dbg(tb, "USB3 tunneling disabled, not creating tunnel\n");
  		return 0;
  	}
-@@ -1044,7 +1044,7 @@ static int tb_create_usb3_tunnels(struct tb_switch *sw)
+@@ -1044,7 +1059,7 @@ static int tb_create_usb3_tunnels(struct tb_switch *sw)
  	struct tb_port *port;
  	int ret;
  
@@ -736,6 +792,66 @@ index a23bba671..0483b14c5 100644
  		return 0;
  
  	if (tb_route(sw)) {
+diff --git a/drivers/thunderbolt/tb.h b/drivers/thunderbolt/tb.h
+index e3f071e5a..4da344ce8 100644
+--- a/drivers/thunderbolt/tb.h
++++ b/drivers/thunderbolt/tb.h
+@@ -721,6 +721,13 @@ static inline int tb_port_read(struct tb_port *port, void *buffer,
+ 			   length);
+ }
+ 
++/*
++ * Bring-up aid, off unless the bringup_trace_ms parameter is set: log what
++ * is about to be done and then wait that long, so that the line reaches a
++ * log on disk before an operation that resets the machine.
++ */
++void tb_bringup_trace(const char *what, int a, int b);
++
+ static inline int tb_port_write(struct tb_port *port, const void *buffer,
+ 				enum tb_cfg_space space, u32 offset, u32 length)
+ {
+diff --git a/drivers/thunderbolt/tunnel.c b/drivers/thunderbolt/tunnel.c
+index b1794c557..be9d723e7 100644
+--- a/drivers/thunderbolt/tunnel.c
++++ b/drivers/thunderbolt/tunnel.c
+@@ -2110,10 +2110,14 @@ static int tb_usb3_activate(struct tb_tunnel *tunnel, bool activate)
+ {
+ 	int res;
+ 
++	tb_bringup_trace("USB3 adapter enable/disable, source port", tunnel->src_port->port,
++			 activate);
+ 	res = tb_usb3_port_enable(tunnel->src_port, activate);
+ 	if (res)
+ 		return res;
+ 
++	tb_bringup_trace("USB3 source adapter done; next the far end, port",
++			 tunnel->dst_port->port, activate);
+ 	if (tb_port_is_usb3_up(tunnel->dst_port))
+ 		return tb_usb3_port_enable(tunnel->dst_port, activate);
+ 
+@@ -2478,18 +2482,22 @@ int tb_tunnel_activate(struct tb_tunnel *tunnel)
+ 	tunnel->state = TB_TUNNEL_ACTIVATING;
+ 
+ 	if (tunnel->pre_activate) {
++		tb_bringup_trace("tunnel pre-activate, type", tunnel->type, 0);
+ 		res = tunnel->pre_activate(tunnel);
+ 		if (res)
+ 			return res;
+ 	}
+ 
+ 	for (i = 0; i < tunnel->npaths; i++) {
++		tb_bringup_trace("activate path", i, tunnel->npaths);
+ 		res = tb_path_activate(tunnel->paths[i]);
+ 		if (res)
+ 			goto err;
++		tb_bringup_trace("path activated", i, tunnel->npaths);
+ 	}
+ 
+ 	if (tunnel->activate) {
++		tb_bringup_trace("tunnel activate (adapter enable), type", tunnel->type, 0);
+ 		res = tunnel->activate(tunnel, true);
+ 		if (res) {
+ 			if (res == -EINPROGRESS)
 diff --git a/include/linux/thunderbolt.h b/include/linux/thunderbolt.h
 index ca25440e9..b740a4cc4 100644
 --- a/include/linux/thunderbolt.h
