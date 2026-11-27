@@ -22,11 +22,11 @@ that device do unprotected DMA.
 Assisted-by: OpenAI Codex
 Assisted-by: Claude Fable 5.2
 ---
- drivers/pci/controller/dwc/pcie-qcom-usb4.c | 180 +++++++++++++++++---
- 1 file changed, 160 insertions(+), 20 deletions(-)
+ drivers/pci/controller/dwc/pcie-qcom-usb4.c | 218 ++++++++++++++++++--
+ 1 file changed, 198 insertions(+), 20 deletions(-)
 
 diff --git a/drivers/pci/controller/dwc/pcie-qcom-usb4.c b/drivers/pci/controller/dwc/pcie-qcom-usb4.c
-index d43d83325..67ef5eed3 100644
+index d43d83325..3b2212ac3 100644
 --- a/drivers/pci/controller/dwc/pcie-qcom-usb4.c
 +++ b/drivers/pci/controller/dwc/pcie-qcom-usb4.c
 @@ -2,7 +2,7 @@
@@ -254,7 +254,7 @@ index d43d83325..67ef5eed3 100644
  
  /*
   * A hot reset takes the link down like any other loss of it, and the link
-@@ -847,3 +909,81 @@ static void qcom_usb4_pcie_no_bus_reset(struct pci_dev *dev)
+@@ -847,3 +909,119 @@ static void qcom_usb4_pcie_no_bus_reset(struct pci_dev *dev)
  		dev->dev_flags |= PCI_DEV_FLAGS_NO_BUS_RESET;
  }
  DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_QCOM, PCI_ANY_ID, qcom_usb4_pcie_no_bus_reset);
@@ -267,12 +267,13 @@ index d43d83325..67ef5eed3 100644
 + * The ports keep their driver and their bus mastering, which lets them
 + * forward: a switch may refuse memory requests to what is below it without.
 + *
-+ * With an IOMMU, a function is let through only when it is itself seen to be
-+ * translated: it has a requester route and its domain is a paging one. The
-+ * fixup runs after the IOMMU core set the device up (at device_add()) and
-+ * before a driver is looked for, so each function is judged by itself, also
-+ * one that shares a group with another. One the IOMMU core could not set up
-+ * by then is held.
++ * With an IOMMU, a device is let through only when every one of its
++ * functions is itself seen to be translated: it has a requester route and
++ * the strict DMA domain of an untrusted device. The fixup runs after the
++ * IOMMU core set the functions up (at device_add()) and before a driver is
++ * looked for, so each is judged by itself, also one that shares a group
++ * with another. One the IOMMU core could not set up by then is held, and
++ * its neighbours with it.
 + *
 + * Without one (allow_uncontained), every function is held. That keeps a
 + * device that honours its command register from reaching memory; it does not
@@ -296,20 +297,50 @@ index d43d83325..67ef5eed3 100644
 +	return dev_get_drvdata(host);
 +}
 +
-+/* This one function has a requester route and a domain that translates. */
++/*
++ * This one function has a requester route and the strict DMA domain the
++ * IOMMU core gives an untrusted device. No driver has had the device yet, so
++ * anything else here (identity, blocked, a domain with another owner, lazy
++ * invalidation) is not a state this driver lets a device start from.
++ */
 +static bool qcom_usb4_pcie_translated(struct pci_dev *dev)
 +{
 +#if IS_ENABLED(CONFIG_IOMMU_API)
 +	struct iommu_fwspec *fwspec = dev_iommu_fwspec_get(&dev->dev);
 +	struct iommu_domain *domain;
++	bool ok;
 +
-+	if (!dev->untrusted || !fwspec || !fwspec->num_ids)
-+		return false;
 +	domain = iommu_get_domain_for_dev(&dev->dev);
-+	return domain && (domain->type & __IOMMU_DOMAIN_PAGING);
++	ok = dev->untrusted && fwspec && fwspec->num_ids &&
++	     domain && domain->type == IOMMU_DOMAIN_DMA;
++	if (fwspec && fwspec->num_ids)
++		pci_info(dev, "IOMMU %pfw, first of %u IDs %#x, domain type %#x, untrusted %u: %s\n",
++			 fwspec->iommu_fwnode, fwspec->num_ids, fwspec->ids[0],
++			 domain ? domain->type : ~0U, dev->untrusted,
++			 ok ? "translated" : "not accepted");
++	else
++		pci_info(dev, "no IOMMU route for this function\n");
++	return ok;
 +#else
 +	return false;
 +#endif
++}
++
++/*
++ * The functions of one device are let through together or not at all: one
++ * that is not translated can reach whatever its neighbours' drivers set up.
++ * They are all registered, and set up by the IOMMU core, before the first of
++ * them gets here.
++ */
++static bool qcom_usb4_pcie_unit_translated(struct pci_dev *dev)
++{
++	struct pci_dev *other;
++
++	list_for_each_entry(other, &dev->bus->devices, bus_list)
++		if (PCI_SLOT(other->devfn) == PCI_SLOT(dev->devfn) &&
++		    !qcom_usb4_pcie_translated(other))
++			return false;
++	return true;
 +}
 +
 +static void qcom_usb4_pcie_hold(struct pci_dev *dev)
@@ -319,19 +350,26 @@ index d43d83325..67ef5eed3 100644
 +
 +	if (!pcie)
 +		return;
-+	if (!pcie->uncontained && qcom_usb4_pcie_translated(dev))
++	if (!pcie->uncontained && qcom_usb4_pcie_unit_translated(dev))
 +		return;
 +	pci_read_config_word(dev, PCI_COMMAND, &cmd);
 +	if (cmd & PCI_COMMAND_MASTER) {
 +		pci_warn(dev, "bus mastering was on with no IOMMU translation: switched off\n");
 +		pci_write_config_word(dev, PCI_COMMAND, cmd & ~PCI_COMMAND_MASTER);
 +	}
-+	if (device_set_driver_override(&dev->dev, "none-without-iommu"))
-+		pci_err(dev, "no driver override: a driver may bind with no IOMMU\n");
-+	else if (pcie->uncontained)
++	if (device_set_driver_override(&dev->dev, "none-without-iommu")) {
++		/*
++		 * A driver can still bind. Mark the device as gone, which
++		 * makes the PCI core drop every configuration write, so no
++		 * driver can switch its bus mastering on.
++		 */
++		pci_dev_set_disconnected(dev, NULL);
++		pci_err(dev, "no driver override: configuration access blocked instead\n");
++	} else if (pcie->uncontained) {
 +		pci_info(dev, "no IOMMU: held without a driver, bus mastering off\n");
-+	else
-+		pci_warn(dev, "no translating IOMMU domain for this function: held without a driver, bus mastering off\n");
++	} else {
++		pci_warn(dev, "this device is not wholly translated by the IOMMU: held without a driver, bus mastering off\n");
++	}
 +}
 +DECLARE_PCI_FIXUP_FINAL(PCI_ANY_ID, PCI_ANY_ID, qcom_usb4_pcie_hold);
 +
