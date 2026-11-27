@@ -37,12 +37,18 @@ code -110`); the root port reports link state U2 and stays there.
 With USB 3 link power management not permitted on any port of the path,
 from the moment each port appears, the link stays in U0 and traffic passes.
 
-Not yet known: which link fails to leave U2. The test turned power
-management off on the tunnelled root link and on every link below it at
-once. The kernel already has a rule for a link reported as tunnelled (no
-U1, U2 allowed); the board description did not report the link as tunnelled.
-Build `d5e1a8d` adds that report and an opt-in `usbcore.tunnel_no_u2` to
-test the root link alone.
+The failing link is the tunnelled one, between the controller's root port
+and the dock's hub. With the controller reporting that link as tunnelled,
+the kernel's existing rule applies (no U1, U2 allowed) and the stall is
+unchanged. With U2 also kept off on that one link
+(`usbcore.tunnel_no_u2=1`), and every link below it left with U1 and U2,
+the link stays in U0 through idle and traffic passes. A native link keeps
+its power management with the switch on.
+
+So this router's tunnelled USB3 link does not come back from U2. Why is not
+known. The switch is a workaround, at the cost of that link never sleeping
+while a dock is attached, and it is still an opt-in parameter of the USB
+core where it should be a property of this controller.
 
 ## 3. No USB behind the dock at all: the controller was unbound
 

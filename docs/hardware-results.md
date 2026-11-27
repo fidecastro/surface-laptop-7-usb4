@@ -20,7 +20,7 @@ All of it is from 2026-11-27. Raw captures are kept off this repository.
 | Unplug with the PCIe tunnel up, native USB 3 afterwards | yes | yes |
 | USB controller bound during the session, dock's USB 2 devices enumerate | yes | yes |
 | USB3 tunnel, SuperSpeed devices enumerate | yes | not run |
-| Traffic through the USB3 tunnel | yes, with U1/U2 kept off | not run |
+| Traffic through the USB3 tunnel | yes, with U2 kept off on the tunnelled link | not run |
 | A driver bound to the graphics card | not attempted | not attempted |
 
 ## Runs
@@ -42,6 +42,8 @@ All of it is from 2026-11-27. Raw captures are kept off this repository.
 | 13 | `dd74a45` | hinge | `native_handoff=1 usb3_tunnel=1`, hub and Ethernet adapter behind the dock | **Reset** at the same point as run 4, with the controller bound and awake |
 | 14 | `7b63ba0` | hinge | + `usb_pipe_vote=1` | **No reset.** USB3 tunnel up; dock hub at 10 Gb/s, hub at 5 Gb/s, Ethernet adapter at 5 Gb/s. Two seconds later the link is in U2 and requests time out; the adapter's driver does not bind. Unplug clean |
 | 15 | `7b63ba0` | hinge | as 14, with `usb3_lpm_permit` cleared on every port of the path as it appears | No reset. Link stays in U0. Adapter interface up at 1 Gb/s: pings without loss, an HTTP download, zero interface errors. Unplug under traffic clean; native USB 3 and traffic afterwards |
+| 16 | `d5e1a8d` | hinge | clock vote by default; the controller reports the link as tunnelled; no userspace aid | No reset. Link reported "tunneled over USB4 link": U1 disabled on it, U2 enabled. **Stalls** as in run 14, root port in U2. Unplug clean |
+| 17 | `d5e1a8d` | hinge | as 16 with `usbcore.tunnel_no_u2=1` | U1 and U2 disabled on the tunnelled link only; the links below keep both. Adapter's driver binds. Root link in U0 through 35 s idle; then pings without loss, an HTTP download, zero errors. Unplug under traffic clean. A device plugged straight in afterwards is reported native and keeps U1 and U2 |
 
 ## Measurements worth keeping
 
