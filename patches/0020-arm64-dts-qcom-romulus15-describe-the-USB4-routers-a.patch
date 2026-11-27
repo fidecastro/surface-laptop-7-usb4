@@ -27,8 +27,8 @@ Assisted-by: OpenAI Codex
 Assisted-by: Claude Fable 5.2
 ---
  .../dts/qcom/x1e80100-microsoft-romulus.dtsi  |  14 +-
- .../dts/qcom/x1e80100-microsoft-romulus15.dts | 496 ++++++++++++++++++
- 2 files changed, 506 insertions(+), 4 deletions(-)
+ .../dts/qcom/x1e80100-microsoft-romulus15.dts | 514 ++++++++++++++++++
+ 2 files changed, 524 insertions(+), 4 deletions(-)
 
 diff --git a/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus.dtsi b/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus.dtsi
 index 41caebf46..c62d7d297 100644
@@ -67,7 +67,7 @@ index 41caebf46..c62d7d297 100644
  					};
  				};
 diff --git a/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus15.dts b/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus15.dts
-index fbb40cef5..a5cdf4676 100644
+index fbb40cef5..bb96eb647 100644
 --- a/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus15.dts
 +++ b/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus15.dts
 @@ -8,6 +8,7 @@
@@ -78,7 +78,7 @@ index fbb40cef5..a5cdf4676 100644
  
  #include "x1e80100-microsoft-romulus.dtsi"
  
-@@ -344,3 +345,498 @@ &usb_1_ss0_qmpphy {
+@@ -344,3 +345,516 @@ &usb_1_ss0_qmpphy {
  		 <&gcc GCC_USB4_0_PHY_P2RR2P_PIPE_CLK>;
  	clock-names = "aux", "ref", "com_aux", "usb3_pipe", "p2rr2p_pipe";
  };
@@ -223,10 +223,25 @@ index fbb40cef5..a5cdf4676 100644
 +
 +			linux,pci-domain = <0>;
 +
-+			msi-map = <0x0 &gic_its 0x80000 0x10000>;
-+
-+			interrupts = <GIC_SPI 167 IRQ_TYPE_LEVEL_HIGH>;
-+			interrupt-names = "global";
++			/*
++			 * The controller's own MSI interrupts, as Qualcomm
++			 * assigns them at EL1. Not the GIC ITS: with the tunnel's
++			 * requesters mapped there, removing the devices at
++			 * unplug stalled the ITS command queue for the whole
++			 * machine.
++			 */
++			interrupts = <GIC_SPI 655 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 657 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 664 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 668 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 348 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 349 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 351 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 702 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 167 IRQ_TYPE_LEVEL_HIGH>;
++			interrupt-names = "msi0", "msi1", "msi2", "msi3",
++					  "msi4", "msi5", "msi6", "msi7",
++					  "global";
 +
 +			#interrupt-cells = <1>;
 +			interrupt-map-mask = <0 0 0 0x7>;
@@ -392,9 +407,12 @@ index fbb40cef5..a5cdf4676 100644
 +
 +			linux,pci-domain = <1>;
 +
-+			msi-map = <0x0 &gic_its 0x90000 0x10000>;
-+
-+			/* The link-down ("global") interrupt of this controller is not known. */
++			/*
++			 * Neither the MSI interrupts nor the link-down
++			 * ("global") interrupt of this controller are known:
++			 * the devices below use INTx. Not the GIC ITS, see
++			 * the other root complex.
++			 */
 +
 +			#interrupt-cells = <1>;
 +			interrupt-map-mask = <0 0 0 0x7>;
