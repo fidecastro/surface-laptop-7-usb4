@@ -27,8 +27,8 @@ Assisted-by: OpenAI Codex
 Assisted-by: Claude Fable 5.2
 ---
  .../dts/qcom/x1e80100-microsoft-romulus.dtsi  |  14 +-
- .../dts/qcom/x1e80100-microsoft-romulus15.dts | 493 ++++++++++++++++++
- 2 files changed, 503 insertions(+), 4 deletions(-)
+ .../dts/qcom/x1e80100-microsoft-romulus15.dts | 496 ++++++++++++++++++
+ 2 files changed, 506 insertions(+), 4 deletions(-)
 
 diff --git a/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus.dtsi b/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus.dtsi
 index 41caebf46..c62d7d297 100644
@@ -67,7 +67,7 @@ index 41caebf46..c62d7d297 100644
  					};
  				};
 diff --git a/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus15.dts b/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus15.dts
-index fbb40cef5..24dc769a4 100644
+index fbb40cef5..a5cdf4676 100644
 --- a/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus15.dts
 +++ b/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus15.dts
 @@ -8,6 +8,7 @@
@@ -78,7 +78,7 @@ index fbb40cef5..24dc769a4 100644
  
  #include "x1e80100-microsoft-romulus.dtsi"
  
-@@ -344,3 +345,495 @@ &usb_1_ss0_qmpphy {
+@@ -344,3 +345,498 @@ &usb_1_ss0_qmpphy {
  		 <&gcc GCC_USB4_0_PHY_P2RR2P_PIPE_CLK>;
  	clock-names = "aux", "ref", "com_aux", "usb3_pipe", "p2rr2p_pipe";
  };
@@ -278,6 +278,8 @@ index fbb40cef5..24dc769a4 100644
 +				ranges;
 +
 +				external-facing;
++				/* Everything below is tunnelled: removable and untrusted. */
++				usb4-host-interface = <&usb4_0>;
 +			};
 +		};
 +	};
@@ -444,6 +446,7 @@ index fbb40cef5..24dc769a4 100644
 +				ranges;
 +
 +				external-facing;
++				usb4-host-interface = <&usb4_1>;
 +			};
 +		};
 +	};
