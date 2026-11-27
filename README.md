@@ -23,7 +23,18 @@ kernel fork and not a separate driver.
 
 ## Status
 
-**The code in this repository builds and has not yet run on hardware.**
+**The first milestone passes on both ports (2026-11-27, build `208107e`).**
+With the code in this repository and nothing else running: the dock is
+discovered through the Linux USB4 stack, authorising it builds the PCIe
+tunnel, the PCI core enumerates both Radeon functions, the HD Audio header
+reads `0x01005001`, and unplugging with the tunnel up removes everything and
+returns the port to native USB 3.
+
+What that does not include: no driver is bound to the card (it has no IOMMU
+protection here, so it is held), USB 3 tunnels are off by default because
+activating one reset the laptop, and the trackpad-side root complex runs on
+INTx with native hotplug off because its MSI and link-down interrupts are
+not known.
 
 Shown on hardware with test modules that program the routers directly (not
 with the code in this repository):
