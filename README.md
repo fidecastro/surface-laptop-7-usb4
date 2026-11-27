@@ -32,8 +32,7 @@ reads `0x01005001`, and unplugging with the tunnel up removes everything and
 returns the port to native USB 3.
 
 **USB 3 through the dock works on both ports (2026-11-27, build
-`1e8ad60`)**, with `thunderbolt_qcom.native_handoff=1 usb3_tunnel=1`. The
-port's USB controller stays bound during the session, a USB3 tunnel
+`1e8ad60`)**. The port's USB controller stays bound during the session, a USB3 tunnel
 activates, and an Ethernet adapter behind two SuperSpeed hubs carries
 traffic without loss, also after the link has idled. A PCIe tunnel runs
 beside it, and unplugging with both up returns the port to native USB.
@@ -43,8 +42,8 @@ reset), and the tunnelled link is kept out of U2 (it does not come back
 from it). See [docs/findings.md](docs/findings.md).
 
 What that does not include: no driver is bound to the card (it has no IOMMU
-protection here, so it is held); the two parameters above are still off by
-default; throughput has not been measured; system sleep with a dock works
+protection here, so it is held); that it works with no parameter set has
+not yet run on hardware; throughput has not been measured; system sleep with a dock works
 on the hinge side by stopping the session and starting it again on wake; and
 the trackpad-side root complex runs on INTx with native hotplug off because
 its MSI and link-down interrupts are not known.

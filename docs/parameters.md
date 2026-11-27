@@ -8,9 +8,8 @@ it starts must be set before the dock is plugged in.
 
 | Parameter | Default | Read | Meaning |
 | --- | --- | --- | --- |
-| `native_handoff` | N | at session start | Bind the port's USB controller again once the router is up, and unbind it before the router stops. Needed for anything USB behind a dock. With it off the controller stays unbound for the session |
-| `usb3_tunnel` | N | at session start | Allow USB3 tunnels. Needs `native_handoff` |
-| `usb_pipe_vote` | Y | when the tunnels are first asked for | Enable the router's USB PIPE clock for the session. Without it a USB3 tunnel reset the laptop. Off only to compare |
+| `native_handoff` | Y | at session start | Bind the port's USB controller again once the router is up, and unbind it before the router stops. Needed for anything USB behind a dock. With it off the controller stays unbound for the session |
+| `usb3_tunnel` | Y | at session start | Allow USB3 tunnels. Needs `native_handoff`. With it off, USB 2 behind a dock still works |
 | `start_trace_ms` | 0 | each step | Log each router start-up step before it runs and wait this long. A bring-up aid |
 
 ## `thunderbolt` (the Thunderbolt core)

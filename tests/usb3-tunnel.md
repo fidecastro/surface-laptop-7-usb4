@@ -21,8 +21,6 @@ A reset is the known failure of this step. Save work before every plug.
 ```
 echo 50 > /sys/module/thunderbolt_qcom/parameters/start_trace_ms
 echo 50 > /sys/module/thunderbolt/parameters/bringup_trace_ms
-echo Y  > /sys/module/thunderbolt_qcom/parameters/native_handoff
-echo Y  > /sys/module/thunderbolt_qcom/parameters/usb3_tunnel
 tests/capture-kmsg &
 ```
 

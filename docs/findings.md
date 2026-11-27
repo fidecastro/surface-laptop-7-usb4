@@ -22,7 +22,7 @@ two with it did not.
 In the driver: the router node names the clock as `usb_pipe`; it is left out
 of the clocks the router starts with, enabled before the domain is asked for
 its USB3 tunnels and released after the session. If it cannot be had, no
-USB3 tunnel is created. `usb_pipe_vote=0` turns the vote off, to compare.
+USB3 tunnel is created. There is no switch to make one without it.
 
 The firmware lists more that Linux does not vote for (router-side DP, PCIe
 PIPE and P2RR2P clocks, regulators, interconnect paths). None has been
@@ -62,7 +62,7 @@ unbound, and the first driver left it unbound for the whole session. So
 nothing behind a dock could appear over USB, and a USB3 tunnel led to a
 controller that was not there.
 
-Now (`native_handoff=1`) the start is unchanged and the controller is bound
+Now (`native_handoff`, on by default) the start is unchanged and the controller is bound
 again once the router is up, before the Thunderbolt domain is registered.
 The PHY driver only counts it: it is neither programmed nor stopped for it.
 Before the router stops, the controller is unbound, and the PHY closes its
