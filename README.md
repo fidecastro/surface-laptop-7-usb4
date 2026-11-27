@@ -30,56 +30,21 @@ tunnel, the PCI core enumerates both Radeon functions, the HD Audio header
 reads `0x01005001`, and unplugging with the tunnel up removes everything and
 returns the port to native USB 3.
 
+USB 3 through the dock (2026-11-27, hinge side, build `7b63ba0`): with
+`thunderbolt_qcom.native_handoff=1 usb3_tunnel=1` the port's USB controller
+stays bound during the session, a USB3 tunnel activates, and an Ethernet
+adapter behind two SuperSpeed hubs carried traffic without errors. Two
+things made that work. The router's USB PIPE clock must be enabled before
+the tunnel is asked for: without it the laptop reset, twice out of twice.
+And the tunnelled link must be kept out of U1/U2: left alone it was in U2
+two seconds after enumeration and requests timed out; that run kept every
+port in the path out of U1/U2 from userspace.
+
 What that does not include: no driver is bound to the card (it has no IOMMU
-protection here, so it is held), USB 3 tunnels are off by default because
-activating one reset the laptop (`thunderbolt_qcom.native_handoff`, not yet
-run on hardware, binds the port's USB controller into the session for
-them), and the trackpad-side root complex runs on
-INTx with native hotplug off because its MSI and link-down interrupts are
-not known.
-
-Shown on hardware with test modules that program the routers directly (not
-with the code in this repository):
-
-- Both USB4 host routers start and train a link to an AOOSTAR AG03 dock.
-- Both ports carry a two-way PCIe tunnel at EL1; the root port reaches L0.
-- Linux's PCI core enumerates the dock's switch and a Radeon Pro WX 2100 and
-  assigns its BARs, including the 256 MiB BAR above 4 GiB.
-- Memory-mapped reads from the card return real register contents, and one
-  legacy interrupt from it was delivered and acknowledged.
-
-What the patch series adds, on Omarchy's kernel at the commit in
-`patches/BASE`:
-
-| Patches | What |
-| --- | --- |
-| 0001–0011 | USB4 mode of the X1E combo PHY: Qualcomm's posted tables, the Surface's RX tuning and AUX blocks, and a staged start |
-| 0012–0014 | Clock controller: the router clock sources as muxes, and the reset and mux operations the start-up needs |
-| 0015–0016 | Host router driver: the X1E start-up sequence and `qcom,x1e80100-usb4` |
-| 0017 | PS8830 retimer: USB4 allowed on a board that enables a router |
-| 0018–0019 | Tunnelled PCIe: `qcom,x1e80100-pcie-usb4` and an enumeration-only mode for machines with no IOMMU |
-| 0020 | Device tree for the Surface Laptop 7 (15 inch): both routers, both PCIe roots, the sideband pads |
-
-Known limits of this first version:
-
-- The port's USB controller is unbound while its router runs, so a dock's
-  USB ports do not work.
-- PCIe tunnelling only; no DisplayPort tunnelling.
-- The router is stopped for system sleep and started again afterwards.
-- Only one port can run its router at a time.
-- With no IOMMU (see below) the tunnelled root complex starts only when
-  asked to, and no driver binds to a device behind it by itself. With one,
-  each function is let through only once it is seen to be translated.
-- The retimers accept USB4 on both ports as soon as the device tree has a
-  router. A USB4 device plugged into the second port while the first runs,
-  or with the router firmware missing, gets no link at all, not a USB 3
-  fallback.
-
-First milestone: with the dock on the hinge-side port, the normal Linux USB4
-stack discovers it, the PCI core enumerates both Radeon functions, and the
-card's HD Audio header reads `0x01005001`, with no test runner involved. Then
-the same on the trackpad-side port. The procedure is in
-[`tests/first-milestone.md`](tests/first-milestone.md).
+protection here, so it is held); the USB 3 result is one port, opt-in, and
+its power-management part is not yet in the driver; and the trackpad-side
+root complex runs on INTx with native hotplug off because its MSI and
+link-down interrupts are not known.
 
 ## Building and installing
 

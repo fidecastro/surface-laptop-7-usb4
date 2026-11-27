@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Felipe Infante de Castro <18445184+fidecastro@users.noreply.github.com>
+Date: Fri, 27 Nov 2026 12:53:20 -0500
+Subject: [PATCH] usb: core: optionally keep links tunnelled over USB4 out of
+ U2
+
+A bring-up aid for the X1E80100 USB4 host routers. A USB3 link tunnelled
+through them reached U2 within two seconds of enumeration and requests to
+the devices behind it then timed out. With usbcore.tunnel_no_u2 the link
+that is reported as tunnelled is not put into U2 either; U1 is never
+enabled there. The links below it keep their own policy.
+
+Assisted-by: Claude Fable 5.2
+---
+ drivers/usb/core/hub.c | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/drivers/usb/core/hub.c b/drivers/usb/core/hub.c
+index 61f5cc5f8..8945be3a2 100644
+--- a/drivers/usb/core/hub.c
++++ b/drivers/usb/core/hub.c
+@@ -4510,6 +4510,14 @@ int usb_unlocked_disable_lpm(struct usb_device *udev)
+ }
+ EXPORT_SYMBOL_GPL(usb_unlocked_disable_lpm);
+ 
++/*
++ * Bring-up aid: on a USB3 link reported as tunnelled over USB4, do not enable
++ * U2 either (U1 is never enabled there). The links below it keep their policy.
++ */
++static bool tunnel_no_u2;
++module_param(tunnel_no_u2, bool, 0644);
++MODULE_PARM_DESC(tunnel_no_u2, "No U2 on USB3 links tunnelled over USB4 (default N)");
++
+ /*
+  * Attempt to enable device-initiated and hub-initiated U1 and U2 entry.  The
+  * xHCI host policy may prevent U1 or U2 from being enabled.
+@@ -4556,6 +4564,10 @@ void usb_enable_lpm(struct usb_device *udev)
+ 		if (usb_enable_link_state(hcd, udev, USB3_LPM_U1))
+ 			return;
+ 
++	/* A router whose tunnelled links do not come back from U2 either. */
++	if (tunneled && tunnel_no_u2)
++		return;
++
+ 	if (port_dev->usb3_lpm_u2_permit)
+ 		if (usb_enable_link_state(hcd, udev, USB3_LPM_U2))
+ 			return;
+-- 
+2.56.1
+

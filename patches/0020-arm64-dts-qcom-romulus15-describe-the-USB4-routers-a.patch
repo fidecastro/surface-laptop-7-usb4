@@ -27,8 +27,8 @@ Assisted-by: OpenAI Codex
 Assisted-by: Claude Fable 5.2
 ---
  .../dts/qcom/x1e80100-microsoft-romulus.dtsi  |  14 +-
- .../dts/qcom/x1e80100-microsoft-romulus15.dts | 518 ++++++++++++++++++
- 2 files changed, 528 insertions(+), 4 deletions(-)
+ .../dts/qcom/x1e80100-microsoft-romulus15.dts | 531 ++++++++++++++++++
+ 2 files changed, 541 insertions(+), 4 deletions(-)
 
 diff --git a/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus.dtsi b/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus.dtsi
 index 41caebf46..c62d7d297 100644
@@ -67,7 +67,7 @@ index 41caebf46..c62d7d297 100644
  					};
  				};
 diff --git a/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus15.dts b/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus15.dts
-index fbb40cef5..aace7ffc6 100644
+index fbb40cef5..35ddf439d 100644
 --- a/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus15.dts
 +++ b/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus15.dts
 @@ -8,6 +8,7 @@
@@ -78,7 +78,7 @@ index fbb40cef5..aace7ffc6 100644
  
  #include "x1e80100-microsoft-romulus.dtsi"
  
-@@ -344,3 +345,520 @@ &usb_1_ss0_qmpphy {
+@@ -344,3 +345,533 @@ &usb_1_ss0_qmpphy {
  		 <&gcc GCC_USB4_0_PHY_P2RR2P_PIPE_CLK>;
  	clock-names = "aux", "ref", "com_aux", "usb3_pipe", "p2rr2p_pipe";
  };
@@ -598,6 +598,19 @@ index fbb40cef5..aace7ffc6 100644
 +		bias-pull-down;
 +		output-disable;
 +	};
++};
++
++/*
++ * The SuperSpeed port of each controller is tunnelled by the router of the
++ * same connector: the controller then reports the link as tunnelled, and the
++ * USB core keeps it out of U1.
++ */
++&usb_1_ss0 {
++	usb4-host-interface = <&usb4_0>;
++};
++
++&usb_1_ss1 {
++	usb4-host-interface = <&usb4_1>;
 +};
 -- 
 2.56.1
