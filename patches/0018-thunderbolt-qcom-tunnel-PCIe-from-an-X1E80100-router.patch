@@ -15,10 +15,10 @@ when a router stops.
 
 Assisted-by: Claude Fable 5.2
 ---
- drivers/thunderbolt/qcom-usb4-host.c | 70 ++++++++++++++++++++++-----
- drivers/thunderbolt/qcom-usb4-pcie.c | 71 ++++++++++++++++++++++++++--
+ drivers/thunderbolt/qcom-usb4-host.c | 70 ++++++++++++++++++----
+ drivers/thunderbolt/qcom-usb4-pcie.c | 89 +++++++++++++++++++++++++---
  drivers/thunderbolt/qcom-usb4-pcie.h |  7 ++-
- 3 files changed, 130 insertions(+), 18 deletions(-)
+ 3 files changed, 145 insertions(+), 21 deletions(-)
 
 diff --git a/drivers/thunderbolt/qcom-usb4-host.c b/drivers/thunderbolt/qcom-usb4-host.c
 index 89120b9c3..40c5c5885 100644
@@ -185,7 +185,7 @@ index 89120b9c3..40c5c5885 100644
  
  static const struct of_device_id qcom_usb4_host_of_match[] = {
 diff --git a/drivers/thunderbolt/qcom-usb4-pcie.c b/drivers/thunderbolt/qcom-usb4-pcie.c
-index 4706843ab..6dfe13f8a 100644
+index 4706843ab..54fe9fd4a 100644
 --- a/drivers/thunderbolt/qcom-usb4-pcie.c
 +++ b/drivers/thunderbolt/qcom-usb4-pcie.c
 @@ -66,6 +66,8 @@
@@ -215,10 +215,22 @@ index 4706843ab..6dfe13f8a 100644
  	for (;;) {
  		if (!qcom_usb4_pcie_wanted(pcie) || qcom_usb4_pcie_asleep(pcie))
  			return false;
-@@ -197,6 +210,33 @@ static bool qcom_usb4_pcie_wait_tunnel(struct qcom_usb4_pcie *pcie)
+@@ -197,6 +210,45 @@ static bool qcom_usb4_pcie_wait_tunnel(struct qcom_usb4_pcie *pcie)
  	return true;
  }
  
++/*
++ * device_is_bound() wants the device's lock. Taken inside the work's mutex
++ * where the work asks: nothing that holds the lock of the root complex's
++ * device or of the IOMMU's takes that mutex or waits for the work. The bus
++ * notifier, which runs under such a lock, only queues the work.
++ */
++static bool qcom_usb4_pcie_dev_bound(struct device *dev)
++{
++	guard(device)(dev);
++	return device_is_bound(dev);
++}
++
 +/*
 + * The IOMMU the root complex's node maps its requesters to has no driver
 + * yet. A root complex started now would have its devices looked at, and
@@ -240,7 +252,7 @@ index 4706843ab..6dfe13f8a 100644
 +	iommu = np ? of_find_device_by_node(np) : NULL;
 +	of_node_put(np);
 +	if (iommu) {
-+		pending = !device_is_bound(&iommu->dev);
++		pending = !qcom_usb4_pcie_dev_bound(&iommu->dev);
 +		put_device(&iommu->dev);
 +	}
 +	return pending;
@@ -249,7 +261,7 @@ index 4706843ab..6dfe13f8a 100644
  /*
   * Bring the root complex into line with the tunnels: create it when the first
   * one exists, remove it when the last one is gone. The connection manager
-@@ -221,7 +261,7 @@ static void qcom_usb4_pcie_work(struct work_struct *work)
+@@ -221,7 +273,7 @@ static void qcom_usb4_pcie_work(struct work_struct *work)
  		pcie->attempts = 0;
  		pcie->lost = false;
  		/* The router's registers are gone with a router that stopped. */
@@ -258,7 +270,12 @@ index 4706843ab..6dfe13f8a 100644
  			writel(QCOM_USB4_PCIE_EVENT_ALL,
  			       pcie->router + QCOM_USB4_PCIE_EVENT_CLEAR);
  		goto out;
-@@ -236,7 +276,16 @@ static void qcom_usb4_pcie_work(struct work_struct *work)
+@@ -232,16 +284,25 @@ static void qcom_usb4_pcie_work(struct work_struct *work)
+ 	 * connection manager has taken the tunnel down, and ends in the wait
+ 	 * for the tunnel or with no tunnel at the root port.
+ 	 */
+-	if (pcie->pdev && !device_is_bound(&pcie->pdev->dev)) {
++	if (pcie->pdev && !qcom_usb4_pcie_dev_bound(&pcie->pdev->dev)) {
  		qcom_usb4_pcie_down(pcie);
  		pcie->lost = true;
  	}
@@ -276,7 +293,13 @@ index 4706843ab..6dfe13f8a 100644
  		goto out;
  
  	/* Probes the root complex's driver, which trains the link. */
-@@ -280,6 +329,9 @@ static int qcom_usb4_pcie_unbound(struct notifier_block *nb, unsigned long actio
+ 	WRITE_ONCE(pcie->pdev, of_platform_device_create(pcie->np, NULL, pcie->dev));
+-	if (pcie->pdev && device_is_bound(&pcie->pdev->dev)) {
++	if (pcie->pdev && qcom_usb4_pcie_dev_bound(&pcie->pdev->dev)) {
+ 		pcie->attempts = 0;
+ 		if (pcie->lost)
+ 			dev_info(pcie->dev, "tunnelled PCIe link was lost; root complex started again\n");
+@@ -280,6 +341,9 @@ static int qcom_usb4_pcie_unbound(struct notifier_block *nb, unsigned long actio
  
  	if (action == BUS_NOTIFY_UNBOUND_DRIVER && pdev && data == &pdev->dev)
  		mod_delayed_work(system_long_wq, &pcie->work, 0);
@@ -286,7 +309,16 @@ index 4706843ab..6dfe13f8a 100644
  	return NOTIFY_DONE;
  }
  
-@@ -441,23 +493,32 @@ static void qcom_usb4_pcie_unregister_nb(void *nb)
+@@ -418,7 +482,7 @@ bool qcom_usb4_pcie_dma_protected(struct qcom_usb4_pcie *pcie)
+ 	smmu = iommu ? of_find_device_by_node(iommu) : NULL;
+ 	of_node_put(iommu);
+ 	if (smmu) {
+-		bound = device_is_bound(&smmu->dev);
++		bound = qcom_usb4_pcie_dev_bound(&smmu->dev);
+ 		put_device(&smmu->dev);
+ 	}
+ 	return bound;
+@@ -441,23 +505,32 @@ static void qcom_usb4_pcie_unregister_nb(void *nb)
   * tunnelled.
   */
  int qcom_usb4_pcie_init(struct qcom_usb4_pcie *pcie, struct device *dev,
