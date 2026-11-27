@@ -11,7 +11,8 @@ a reset that a power cycle clears. Nothing writes flash.
 ## Before
 
 - Save work. Unplug the dock. No other USB4 experiment modules loaded.
-- Boot the menu entry "Surface Laptop 7 USB4 driver test".
+- Boot the menu entry "Surface Laptop 7 USB4 driver test". Not the package's
+  own automatic entry, which boots the stock device tree with no routers.
 - `sudo tests/collect-state boot > 0-boot.txt`
 
 Expected with no dock: both `…usb4` platform devices bound to
@@ -60,8 +61,9 @@ and DisplayPort alternate mode do not work on either port until they are.
 
 ## Trackpad-side port
 
-The same with `a800000.usb`, Thunderbolt names starting with `1-`, and PCI
-domain 0001.
+The same with `a800000.usb` and PCI domain 0001. The Thunderbolt names start
+with `0-` here too: only one router runs at a time, and its domain is numbered
+from zero again each time.
 
 ## Not part of this milestone
 

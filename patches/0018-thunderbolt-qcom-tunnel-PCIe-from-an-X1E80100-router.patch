@@ -15,36 +15,48 @@ when a router stops.
 
 Assisted-by: Claude Fable 5.2
 ---
- drivers/thunderbolt/qcom-usb4-host.c | 25 ++++++++++++++++++-----
- drivers/thunderbolt/qcom-usb4-pcie.c | 30 ++++++++++++++++++++++++----
- drivers/thunderbolt/qcom-usb4-pcie.h |  5 ++++-
- 3 files changed, 50 insertions(+), 10 deletions(-)
+ drivers/thunderbolt/qcom-usb4-host.c | 70 +++++++++++++++++++++++-----
+ drivers/thunderbolt/qcom-usb4-pcie.c | 30 ++++++++++--
+ drivers/thunderbolt/qcom-usb4-pcie.h |  5 +-
+ 3 files changed, 88 insertions(+), 17 deletions(-)
 
 diff --git a/drivers/thunderbolt/qcom-usb4-host.c b/drivers/thunderbolt/qcom-usb4-host.c
-index 89120b9c3..2bb159626 100644
+index 89120b9c3..40c5c5885 100644
 --- a/drivers/thunderbolt/qcom-usb4-host.c
 +++ b/drivers/thunderbolt/qcom-usb4-host.c
-@@ -247,6 +247,7 @@ struct qcom_usb4_host {
+@@ -247,6 +247,8 @@ struct qcom_usb4_host {
  	struct reset_control *dp_reset;
  	struct pinctrl *pinctrl;
  	struct pinctrl_state *pins[QCOM_USB4_PIN_COUNT];
 +	struct pinctrl_state *pins_idle;
++	struct pinctrl_state *pins_stopping;
  	struct regmap *tcsr;
  	struct phy *phy;
  	/* The power domains of a router with more than one, else NULL. */
-@@ -981,6 +982,11 @@ static void qcom_usb4_host_stop_hardware(struct qcom_usb4_host *host)
+@@ -316,6 +318,7 @@ struct qcom_usb4_host {
+ 	bool mcu_irq_enabled;
+ 	/* X1E80100: the native USB controller is unbound while the router runs. */
+ 	bool native_released;
++	const char *fw_name;
+ 	/* Runtime PM reference, interconnect votes and clocks while running. */
+ 	bool powered;
+ 	/* X1E80100: the MISC resets are held since the last stop. */
+@@ -981,6 +984,14 @@ static void qcom_usb4_host_stop_hardware(struct qcom_usb4_host *host)
  		if (ret)
  			dev_warn(host->dev, "router reset assert at stop failed: %d\n", ret);
  	}
 +	if (host->pins_idle && host->start_state.phase != QCOM_USB4_START_NEW) {
-+		ret = pinctrl_select_state(host->pinctrl, host->pins_idle);
++		ret = host->pins_stopping ?
++		      pinctrl_select_state(host->pinctrl, host->pins_stopping) : 0;
++		if (!ret)
++			ret = pinctrl_select_state(host->pinctrl, host->pins_idle);
 +		if (ret)
 +			dev_warn(host->dev, "sideband pads not returned to idle: %d\n", ret);
 +	}
  	/*
  	 * Nothing is left running; a repeated stop has nothing to undo. A
  	 * failed X1E80100 start is undone as far as a completed one.
-@@ -1074,9 +1080,12 @@ static int qcom_usb4_host_get_resources(struct qcom_usb4_host *host)
+@@ -1074,9 +1085,12 @@ static int qcom_usb4_host_get_resources(struct qcom_usb4_host *host)
  	host->nhi_irq = platform_get_irq_byname(pdev, "nhi");
  	if (host->nhi_irq < 0)
  		return host->nhi_irq;
@@ -60,7 +72,7 @@ index 89120b9c3..2bb159626 100644
  
  	host->num_clks = devm_clk_bulk_get_all(dev, &host->clks);
  	if (host->num_clks <= 0)
-@@ -1110,6 +1119,10 @@ static int qcom_usb4_host_get_resources(struct qcom_usb4_host *host)
+@@ -1110,6 +1124,14 @@ static int qcom_usb4_host_get_resources(struct qcom_usb4_host *host)
  			return dev_err_probe(dev, PTR_ERR(host->pins[i]),
  					     "pinctrl state %s\n", qcom_usb4_pin_names[i]);
  	}
@@ -68,10 +80,30 @@ index 89120b9c3..2bb159626 100644
 +	host->pins_idle = pinctrl_lookup_state(host->pinctrl, "stopped");
 +	if (IS_ERR(host->pins_idle))
 +		host->pins_idle = NULL;
++	/* Optional: outputs off first, while the pads are still on their function. */
++	host->pins_stopping = pinctrl_lookup_state(host->pinctrl, "stopping");
++	if (IS_ERR(host->pins_stopping))
++		host->pins_stopping = NULL;
  
  	host->tcsr = syscon_regmap_lookup_by_phandle(dev->of_node, "qcom,tcsr");
  	if (IS_ERR(host->tcsr))
-@@ -2085,7 +2098,8 @@ static int qcom_usb4_host_probe(struct platform_device *pdev)
+@@ -1486,6 +1508,15 @@ static int qcom_usb4_host_acquire(struct qcom_usb4_host *host)
+ 	int ret;
+ 
+ 	dev_dbg(host->dev, "USB4 partner: starting USB4 host router %u\n", host->port);
++	if (!host->fw) {
++		ret = request_firmware(&host->fw, host->fw_name, host->dev);
++		if (ret) {
++			host->fw = NULL;
++			dev_err(host->dev, "router firmware %s unavailable: %d\n",
++				host->fw_name, ret);
++			return ret;
++		}
++	}
+ 	ret = qcom_usb4_nhi_reset(&host->qnhi);
+ 	if (ret)
+ 		return ret;
+@@ -2085,7 +2116,8 @@ static int qcom_usb4_host_probe(struct platform_device *pdev)
  				  host->desc->layout == QCOM_USB4_MCU_V2,
  				  host->pds &&
  				  of_property_match_string(dev->of_node, "power-domain-names",
@@ -81,8 +113,29 @@ index 89120b9c3..2bb159626 100644
  	if (ret)
  		return dev_err_probe(dev, ret, "tunnelled PCIe root complex\n");
  	ret = qcom_usb4_host_link_controller(host);
-@@ -2136,7 +2150,8 @@ static int qcom_usb4_host_probe(struct platform_device *pdev)
- 		host->fw->size, host->serial);
+@@ -2127,16 +2159,26 @@ static int qcom_usb4_host_probe(struct platform_device *pdev)
+ 	if (ret)
+ 		goto err_unlist;
+ 
++	host->fw_name = fw_name;
+ 	ret = request_firmware(&host->fw, fw_name, dev);
+-	if (ret) {
++	if (ret && host->soc->x1e80100) {
++		/*
++		 * The image is not packaged: it may be installed later, or
++		 * this probe ran from an initramfs without it. Loaded again
++		 * at the first USB4 partner.
++		 */
++		dev_warn(dev, "router firmware %s not loaded yet: %d\n", fw_name, ret);
++		host->fw = NULL;
++	} else if (ret) {
+ 		dev_err(dev, "router firmware %s unavailable: %d\n", fw_name, ret);
+ 		goto out_stopped;
++	} else {
++		dev_dbg(dev, "router firmware %s: %zu bytes\n", fw_name, host->fw->size);
+ 	}
+-	dev_dbg(dev, "router firmware %s: %zu bytes, SoC serial %#x\n", fw_name,
+-		host->fw->size, host->serial);
  
  	/* Not suspended: the router is halted and warm-started in the noirq phase. */
 -	ret = devm_request_threaded_irq(dev, host->mcu_irq, NULL, qcom_usb4_host_mcu_irq,
@@ -91,6 +144,46 @@ index 89120b9c3..2bb159626 100644
  					IRQF_ONESHOT | IRQF_NO_SUSPEND, "qcom-usb4-mcu", host);
  	if (ret) {
  		dev_err(dev, "MCU interrupt request failed: %d\n", ret);
+@@ -2174,7 +2216,7 @@ static int qcom_usb4_host_probe(struct platform_device *pdev)
+ 	return ret;
+ }
+ 
+-static void qcom_usb4_host_teardown(struct qcom_usb4_host *host)
++static void qcom_usb4_host_teardown(struct qcom_usb4_host *host, bool shutdown)
+ {
+ 	unsigned int i;
+ 
+@@ -2188,7 +2230,11 @@ static void qcom_usb4_host_teardown(struct qcom_usb4_host *host)
+ 	cancel_delayed_work_sync(&host->lifecycle_work);
+ 	mutex_lock(&host->lifecycle_lock);
+ 	qcom_usb4_host_stop_all(host);
+-	qcom_usb4_host_native_return(host);
++	/* Not at shutdown: that would start a USB host among stopping devices. */
++	if (shutdown)
++		host->native_released = false;
++	else
++		qcom_usb4_host_native_return(host);
+ 	if (host->fw) {
+ 		release_firmware(host->fw);
+ 		host->fw = NULL;
+@@ -2206,7 +2252,7 @@ static void qcom_usb4_host_remove(struct platform_device *pdev)
+ 	struct qcom_usb4_host *host = qcom_usb4_host_from_dev(&pdev->dev);
+ 
+ 	if (host)
+-		qcom_usb4_host_teardown(host);
++		qcom_usb4_host_teardown(host, false);
+ }
+ 
+ static void qcom_usb4_host_shutdown(struct platform_device *pdev)
+@@ -2214,7 +2260,7 @@ static void qcom_usb4_host_shutdown(struct platform_device *pdev)
+ 	struct qcom_usb4_host *host = qcom_usb4_host_from_dev(&pdev->dev);
+ 
+ 	if (host)
+-		qcom_usb4_host_teardown(host);
++		qcom_usb4_host_teardown(host, true);
+ }
+ 
+ static const struct of_device_id qcom_usb4_host_of_match[] = {
 diff --git a/drivers/thunderbolt/qcom-usb4-pcie.c b/drivers/thunderbolt/qcom-usb4-pcie.c
 index 4706843ab..a62054d70 100644
 --- a/drivers/thunderbolt/qcom-usb4-pcie.c

@@ -2,7 +2,8 @@
 
 # Print the state the first-milestone checks look at. Reads only; run as root
 # so that the kernel log and PCI capabilities are complete. Leaves out the
-# Thunderbolt unique IDs, which are derived from the SoC serial number.
+# Thunderbolt unique IDs, which are derived from the SoC serial number, and
+# blanks them, serial numbers and UUIDs in the kernel log lines.
 #
 # Usage: collect-state [label] > file
 
@@ -44,4 +45,6 @@ for dom in 0000 0001; do
 done
 
 echo "== kernel log"
-dmesg | grep -iE 'usb4|thunderbolt|qcom-pcie-usb4|pcie-usb4|ps883x|pci(_bus)? 000[01]:|pcieport 000[01]:|a[68]00000\.usb|qmp-combo' | tail -n 400
+dmesg | grep -iE 'usb4|thunderbolt|qcom-pcie-usb4|pcie-usb4|ps883x|pci(_bus)? 000[01]:|pcieport 000[01]:|a[68]00000\.usb|qmp-combo' | tail -n 400 |
+  sed -E -e 's/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/<uuid>/g' \
+         -e 's/\b(uid|uuid|unique[_ ]id|serial( number)?)([:= ]+)(0x)?[0-9a-fA-F-]+/\1\3<removed>/Ig'

@@ -1,8 +1,12 @@
 #!/bin/bash
 
-# Install the test kernel next to the stock one and add ONE extra boot menu
-# entry that boots it with this repository's device tree. The stock kernel,
-# its boot entries and /etc/kernel/uki.conf are not touched.
+# Install the test kernel next to the stock one and add a boot menu entry
+# that boots it with this repository's device tree. The stock kernel, its boot
+# entries and /etc/kernel/uki.conf are not touched.
+#
+# Installing the package also makes Omarchy's own automatic entry for it. That
+# one boots the test kernel with the stock device tree, which has no USB4
+# routers: use the entry named "Surface Laptop 7 USB4 driver test".
 #
 # Usage (as root):
 #   install-test-kernel <out dir> <router firmware> [overlay.dtbo ...]
@@ -33,29 +37,81 @@ die() { echo "install-test-kernel: $*" >&2; exit 1; }
 [[ $EUID -eq 0 ]] || die "run as root"
 [[ -f $conf ]] || die "$conf not found"
 
-remove_entry() {
-  grep -qxF "$begin" "$conf" || return 0
-  cp -a "$conf" "$conf.before-$tag"
-  sed -i "\\|^$begin\$|,\\|^$end\$|d" "$conf"
+# The managed block is there whole, exactly once, or not at all. Anything
+# else was edited by something else, and is left for a person to sort out.
+check_entry() {
+  local b e
+  b=$(awk -v m="$begin" '$0==m {printf "%d ", NR}' "$conf")
+  e=$(awk -v m="$end" '$0==m {printf "%d ", NR}' "$conf")
+  [[ -z $b && -z $e ]] && return 0
+  [[ $b =~ ^[0-9]+\ $ && $e =~ ^[0-9]+\ $ ]] && (( ${b% } < ${e% } )) ||
+    die "$conf: the '$tag' markers are damaged (BEGIN at line(s) ${b:-none}, END at ${e:-none}); fix the file by hand"
 }
 
+# Write a new menu next to the old one and move it into place.
+replace_conf() {
+  local backup
+  backup=$conf.before-$tag.$(date +%Y%m%d-%H%M%S)
+  cp "$conf" "$backup"
+  mv "$1" "$conf"
+  echo "Previous menu saved as $backup"
+}
+
+# The menu without the managed block, on stdout.
+without_entry() {
+  awk -v b="$begin" -v e="$end" '$0==b {skip=1} !skip {print} $0==e {skip=0}' "$conf"
+}
+
+grep -qsE '^[[:space:]]*ENABLE_ENROLL_LIMINE_CONFIG=["'\'']?yes' /etc/default/limine &&
+  die "this machine enrolls a checksum of $conf (ENABLE_ENROLL_LIMINE_CONFIG): editing the menu by hand would make Limine reject it. Not supported by this script."
+check_entry
+
 if [[ ${1:-} == --remove ]]; then
-  remove_entry
+  if grep -qxF "$begin" "$conf"; then
+    without_entry >"$conf.new-$tag"
+    replace_conf "$conf.new-$tag"
+    echo "Removed the boot entry."
+  else
+    echo "No boot entry to remove."
+  fi
   rm -f "$image" "$firmware"
-  echo "Removed the boot entry, its image and the router firmware."
-  echo "The kernel package stays until: pacman -R $name"
+  echo "Removed the entry's image and the router firmware."
+  echo "The kernel package and its automatic boot entry stay until: pacman -R $name"
   exit 0
 fi
 
 [[ $# -ge 2 ]] || die "usage: install-test-kernel <out dir> <router firmware> [overlay.dtbo ...]"
 out=$(readlink -f "$1"); fw=$(readlink -f "$2"); shift 2
-package=$(ls "$out"/$name-[0-9]*.pkg.tar.* 2>/dev/null | head -1)
+shopt -s nullglob
+packages=("$out"/$name-[0-9]*.pkg.tar.*)
+shopt -u nullglob
 dtb=$out/x1e80100-microsoft-romulus15.dtb
-[[ -f $package && -f $dtb ]] || die "$out has no kernel package or device tree"
+[[ ${#packages[@]} -ge 1 ]] || die "$out has no $name package"
+[[ ${#packages[@]} -eq 1 ]] || die "$out has more than one $name package; leave only the one to install"
+package=${packages[0]}
+[[ -f $dtb ]] || die "$out has no device tree"
 [[ -f $stub ]] || die "$stub not found"
+for tool in ukify objcopy fdtoverlay fdtget b2sum; do
+  command -v "$tool" >/dev/null || die "$tool is not installed"
+done
+[[ -f $fw ]] || die "$fw not found"
 echo "$firmware_sha  $fw" | sha256sum -c --quiet ||
   die "the router firmware is not the image the driver accepts"
 
+# The device tree is put together and checked before anything is installed.
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+tree=$tmp/tree.dtb
+if [[ $# -gt 0 ]]; then
+  fdtoverlay -i "$dtb" -o "$tree" "$@" || die "an overlay does not apply to the device tree"
+else
+  cp "$dtb" "$tree"
+fi
+fdtget "$tree" / compatible | grep -qw microsoft,romulus15 || die "wrong device tree"
+fdtget "$tree" /soc@0/usb4@15600000 compatible | grep -qx qcom,x1e80100-usb4 ||
+  die "the device tree has no USB4 router"
+
+# The firmware first: the package's boot image is built when it installs.
+install -Dm644 "$fw" "$firmware"
 pacman -U --noconfirm "$package"
 release=$(basename "$(dirname "$(pacman -Qlq $name | grep '/vmlinuz$')")")
 kernel=/usr/lib/modules/$release/vmlinuz
@@ -63,7 +119,6 @@ control=$boot/EFI/Linux/omarchy_$name.efi
 [[ -f $kernel ]] || die "no kernel image for $release"
 [[ -f $control ]] || die "the package's own boot image $control was not generated"
 
-tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 objcopy -O binary --only-section=.initrd "$control" "$tmp/initrd"
 objcopy -O binary --only-section=.cmdline "$control" "$tmp/cmdline.bin" 2>/dev/null || true
 [[ -s $tmp/initrd ]] || die "no initramfs in $control"
@@ -77,28 +132,21 @@ fi
 cmdline+=" thunderbolt.dyndbg=+p thunderbolt_qcom.dyndbg=+p pcie_qcom_usb4.dyndbg=+p"
 printf '%s' "$cmdline" >"$tmp/cmdline"
 
-tree=$tmp/tree.dtb
-if [[ $# -gt 0 ]]; then
-  fdtoverlay -i "$dtb" -o "$tree" "$@"
-else
-  cp "$dtb" "$tree"
-fi
-fdtget "$tree" / compatible | grep -qw microsoft,romulus15 || die "wrong device tree"
-fdtget "$tree" /soc@0/usb4@15600000 compatible | grep -qx qcom,x1e80100-usb4 ||
-  die "the device tree has no USB4 router"
-
 ukify build --config=/dev/null --efi-arch=aa64 --stub="$stub" \
   --linux "$kernel" --initrd "$tmp/initrd" --devicetree "$tree" \
   --cmdline="@$tmp/cmdline" --uname "$release" --output "$tmp/$tag.efi"
 
-install -Dm644 "$fw" "$firmware"
 install -Dm644 "$tmp/$tag.efi" "$image"
 hash=$(b2sum "$image" | cut -d' ' -f1)
-remove_entry
-cp -a "$conf" "$conf.before-$tag"
-printf '\n%s\n%s\nprotocol: efi\npath: boot():/EFI/Linux/%s.efi#%s\ncmdline: %s\n%s\n' \
-  "$begin" "$title" "$tag" "$hash" "$cmdline" "$end" >>"$conf"
+# The package's hook may have rewritten the menu: look at it again.
+check_entry
+{
+  without_entry
+  printf '\n%s\n%s\nprotocol: efi\npath: boot():/EFI/Linux/%s.efi#%s\ncmdline: %s\n%s\n' \
+    "$begin" "$title" "$tag" "$hash" "$cmdline" "$end"
+} >"$conf.new-$tag"
+replace_conf "$conf.new-$tag"
 
 echo "Installed $name $release."
 echo "Boot menu entry added: ${title#/}"
-echo "Previous menu saved as $conf.before-$tag"
+echo "The package's own automatic entry boots the stock device tree: it has no USB4."

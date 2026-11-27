@@ -27,14 +27,14 @@ Assisted-by: OpenAI Codex
 Assisted-by: Claude Fable 5.2
 ---
  .../dts/qcom/x1e80100-microsoft-romulus.dtsi  |  14 +-
- .../dts/qcom/x1e80100-microsoft-romulus15.dts | 470 ++++++++++++++++++
- 2 files changed, 480 insertions(+), 4 deletions(-)
+ .../dts/qcom/x1e80100-microsoft-romulus15.dts | 493 ++++++++++++++++++
+ 2 files changed, 503 insertions(+), 4 deletions(-)
 
 diff --git a/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus.dtsi b/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus.dtsi
-index 0eee89005..1088400f2 100644
+index 41caebf46..c62d7d297 100644
 --- a/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus.dtsi
 +++ b/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus.dtsi
-@@ -120,10 +120,13 @@ pmic_glink_ss0_hs_in: endpoint {
+@@ -127,10 +127,13 @@ pmic_glink_ss0_hs_in: endpoint {
  					};
  				};
  
@@ -50,7 +50,7 @@ index 0eee89005..1088400f2 100644
  						remote-endpoint = <&retimer_ss0_ss_out>;
  					};
  				};
-@@ -157,10 +160,13 @@ pmic_glink_ss1_hs_in: endpoint {
+@@ -164,10 +167,13 @@ pmic_glink_ss1_hs_in: endpoint {
  					};
  				};
  
@@ -67,19 +67,18 @@ index 0eee89005..1088400f2 100644
  					};
  				};
 diff --git a/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus15.dts b/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus15.dts
-index 14146e242..bc8ddcbf8 100644
+index fbb40cef5..24dc769a4 100644
 --- a/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus15.dts
 +++ b/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus15.dts
-@@ -5,6 +5,8 @@
- 
- /dts-v1/;
- 
+@@ -8,6 +8,7 @@
+ #include <dt-bindings/clock/qcom,x1e80100-camcc.h>
+ #include <dt-bindings/dma/qcom-gpi.h>
+ #include <dt-bindings/interrupt-controller/irq.h>
 +#include <dt-bindings/reset/qcom,glymur-usb4.h>
-+
+ 
  #include "x1e80100-microsoft-romulus.dtsi"
  
- / {
-@@ -25,3 +27,471 @@ &usb_1_ss0_qmpphy {
+@@ -344,3 +345,495 @@ &usb_1_ss0_qmpphy {
  		 <&gcc GCC_USB4_0_PHY_P2RR2P_PIPE_CLK>;
  	clock-names = "aux", "ref", "com_aux", "usb3_pipe", "p2rr2p_pipe";
  };
@@ -155,7 +154,8 @@ index 14146e242..bc8ddcbf8 100644
 +		phy-names = "usb4";
 +
 +		pinctrl-names = "rx-prepare", "txb-prepare", "txa-prepare",
-+				"rx-active", "txb-active", "txa-active", "stopped";
++				"rx-active", "txb-active", "txa-active", "stopped",
++				"stopping";
 +		pinctrl-0 = <&usb4_0_sbrx_prepare>;
 +		pinctrl-1 = <&usb4_0_sbtx_b_prepare>;
 +		pinctrl-2 = <&usb4_0_sbtx_a_active>;
@@ -163,6 +163,7 @@ index 14146e242..bc8ddcbf8 100644
 +		pinctrl-4 = <&usb4_0_sbtx_b_active>;
 +		pinctrl-5 = <&usb4_0_sbtx_a_active>;
 +		pinctrl-6 = <&usb4_0_sb_stopped>;
++		pinctrl-7 = <&usb4_0_sb_stopping>;
 +
 +		qcom,tcsr = <&tcsr>;
 +		qcom,router-index = <0>;
@@ -320,7 +321,8 @@ index 14146e242..bc8ddcbf8 100644
 +		phy-names = "usb4";
 +
 +		pinctrl-names = "rx-prepare", "txb-prepare", "txa-prepare",
-+				"rx-active", "txb-active", "txa-active", "stopped";
++				"rx-active", "txb-active", "txa-active", "stopped",
++				"stopping";
 +		pinctrl-0 = <&usb4_1_sbrx_prepare>;
 +		pinctrl-1 = <&usb4_1_sbtx_b_prepare>;
 +		pinctrl-2 = <&usb4_1_sbtx_a_active>;
@@ -328,6 +330,7 @@ index 14146e242..bc8ddcbf8 100644
 +		pinctrl-4 = <&usb4_1_sbtx_b_active>;
 +		pinctrl-5 = <&usb4_1_sbtx_a_active>;
 +		pinctrl-6 = <&usb4_1_sb_stopped>;
++		pinctrl-7 = <&usb4_1_sb_stopping>;
 +
 +		qcom,tcsr = <&tcsr>;
 +		qcom,router-index = <1>;
@@ -491,6 +494,16 @@ index 14146e242..bc8ddcbf8 100644
 +		output-low;
 +	};
 +
++	/*
++	 * Selected before "stopped": the outputs go off while the pads are
++	 * still on their function, so none is driven as a GPIO on the way.
++	 */
++	usb4_0_sb_stopping: usb4-0-sb-stopping-state {
++		pins = "gpio163", "gpio164", "gpio165";
++		bias-pull-down;
++		output-disable;
++	};
++
 +	usb4_0_sb_stopped: usb4-0-sb-stopped-state {
 +		pins = "gpio163", "gpio164", "gpio165";
 +		function = "gpio";
@@ -541,6 +554,16 @@ index 14146e242..bc8ddcbf8 100644
 +		drive-strength = <2>;
 +		bias-pull-down;
 +		output-low;
++	};
++
++	/*
++	 * Selected before "stopped": the outputs go off while the pads are
++	 * still on their function, so none is driven as a GPIO on the way.
++	 */
++	usb4_1_sb_stopping: usb4-1-sb-stopping-state {
++		pins = "gpio172", "gpio173", "gpio174";
++		bias-pull-down;
++		output-disable;
 +	};
 +
 +	usb4_1_sb_stopped: usb4-1-sb-stopped-state {

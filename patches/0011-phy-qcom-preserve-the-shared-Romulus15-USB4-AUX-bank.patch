@@ -9,11 +9,11 @@ words while the PHY still holds its clocks, including failed starts.
 
 Assisted-by: OpenAI Codex
 ---
- drivers/phy/qualcomm/phy-qcom-qmp-combo.c | 53 ++++++++++++++++++++---
- 1 file changed, 46 insertions(+), 7 deletions(-)
+ drivers/phy/qualcomm/phy-qcom-qmp-combo.c | 60 ++++++++++++++++++++---
+ 1 file changed, 52 insertions(+), 8 deletions(-)
 
 diff --git a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
-index a890e7447..02d695c30 100644
+index a890e7447..54fd33f45 100644
 --- a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
 +++ b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
 @@ -2868,6 +2868,8 @@ struct qmp_combo {
@@ -106,22 +106,36 @@ index a890e7447..02d695c30 100644
  }
  
  static int qmp_combo_x1_usb4_power_off(struct phy *phy)
-@@ -5495,6 +5525,14 @@ static int qmp_combo_x1_usb4_exit(struct phy *phy)
+@@ -5495,6 +5525,19 @@ static int qmp_combo_x1_usb4_exit(struct phy *phy)
  		return -EBUSY;
  	if (qmp->x1_phase == X1_PHY_IDLE)
  		return -EINVAL;
 +	if (qmp->x1_aux_saved) {
 +		writel(qmp->x1_aux_cfg1, qmp->usb4_dp_aux2 + QMP_USB4_DP_AUX_CFG1);
 +		writel(qmp->x1_aux_mode, qmp->usb4_dp_aux2 + QMP_USB4_DP_AUX_MODE);
++		/*
++		 * Carry on regardless: an exit that stops here would keep the
++		 * PHY staged and the AUX claim held, with no USB on this port
++		 * and no USB4 on the other until a reboot.
++		 */
 +		if (readl(qmp->usb4_dp_aux2 + QMP_USB4_DP_AUX_MODE) != qmp->x1_aux_mode ||
 +		    readl(qmp->usb4_dp_aux2 + QMP_USB4_DP_AUX_CFG1) != qmp->x1_aux_cfg1)
-+			return -EIO;
++			dev_err(qmp->dev, "shared AUX settings not restored after USB4\n");
 +		qmp->x1_aux_saved = false;
 +	}
  	if (qmp->com_powered_on && cfg->regs[QPHY_USB4_AON_TOGGLE_ENABLE])
  		qphy_setbits(qmp->pcs_aon, cfg->regs[QPHY_USB4_AON_TOGGLE_ENABLE], 1);
  
-@@ -5514,6 +5552,7 @@ static int qmp_combo_x1_usb4_exit(struct phy *phy)
+@@ -5502,7 +5545,7 @@ static int qmp_combo_x1_usb4_exit(struct phy *phy)
+ 		qphy_clrbits(qmp->pcs_aon, cfg->regs[QPHY_PCS_USB4_CLAMP_ENABLE], CLAMP_EN);
+ 	ret = reset_control_bulk_assert(cfg->num_resets, qmp->resets);
+ 	if (ret)
+-		return ret;
++		dev_err(qmp->dev, "PHY resets not asserted after USB4: %d\n", ret);
+ 
+ 	clk_disable_unprepare(qmp->p2rr2p_pipe_clk);
+ 	clk_disable_unprepare(qmp->pipe_clk);
+@@ -5514,6 +5557,7 @@ static int qmp_combo_x1_usb4_exit(struct phy *phy)
  	qmp->typec_mode_pending = false;
  	qmp->x1_phase = X1_PHY_IDLE;
  	pm_runtime_put(qmp->dev);

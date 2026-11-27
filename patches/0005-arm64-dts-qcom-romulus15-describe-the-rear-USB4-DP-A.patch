@@ -14,10 +14,10 @@ Assisted-by: OpenAI Codex
  1 file changed, 3 insertions(+)
 
 diff --git a/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus15.dts b/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus15.dts
-index 394ec49c5..14146e242 100644
+index 7a5ab8421..fbb40cef5 100644
 --- a/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus15.dts
 +++ b/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus15.dts
-@@ -13,6 +13,9 @@ / {
+@@ -332,6 +332,9 @@ &iris {
  };
  
  &usb_1_ss0_qmpphy {

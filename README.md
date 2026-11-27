@@ -55,7 +55,12 @@ Known limits of this first version:
 - The router is stopped for system sleep and started again afterwards.
 - Only one port can run its router at a time.
 - With no IOMMU (see below) the tunnelled root complex starts only when
-  asked to, and no driver binds to a device behind it by itself.
+  asked to, and no driver binds to a device behind it by itself. With one,
+  each function is let through only once it is seen to be translated.
+- The retimers accept USB4 on both ports as soon as the device tree has a
+  router. A USB4 device plugged into the second port while the first runs,
+  or with the router firmware missing, gets no link at all, not a USB 3
+  fallback.
 
 First milestone: with the dock on the hinge-side port, the normal Linux USB4
 stack discovers it, the PCI core enumerates both Radeon functions, and the
@@ -71,11 +76,18 @@ sudo scripts/install-test-kernel <work dir>/out <router firmware>
 ```
 
 The first builds Omarchy's kernel recipe under the package name
-`linux-omarchy-sl7usb4` with the series applied. The second installs it next
-to the stock kernel and adds one boot menu entry, "Surface Laptop 7 USB4
-driver test", which uses this repository's device tree. Nothing about the
-stock kernel or its entries changes; `install-test-kernel --remove` takes the
-entry out again.
+`linux-omarchy-sl7usb4`, with the patches of Omarchy's device-tree package
+and then this series applied. The second installs it next to the stock
+kernel and adds a boot menu entry, "Surface Laptop 7 USB4 driver test",
+which uses this repository's device tree. Nothing about the stock kernel or
+its entries changes. Installing the package also makes Omarchy's automatic
+entry for it, which boots the stock device tree and has no USB4.
+`install-test-kernel --remove` takes the test entry out again; `pacman -R
+linux-omarchy-sl7usb4` removes the package and its automatic entry.
+
+The installer edits `/boot/limine.conf` and keeps a dated copy of the
+previous one beside it. It refuses on a machine that enrolls a checksum of
+that file.
 
 ## Two things to know
 

@@ -13,12 +13,12 @@ Assisted-by: OpenAI Codex
  1 file changed, 9 insertions(+)
 
 diff --git a/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus15.dts b/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus15.dts
-index 4751ad9b5..417dbd51d 100644
+index 1c1c065e0..e4ba42b4e 100644
 --- a/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus15.dts
 +++ b/arch/arm64/boot/dts/qcom/x1e80100-microsoft-romulus15.dts
-@@ -11,3 +11,12 @@ / {
- 	model = "Microsoft Surface Laptop 7 (15 inch)";
- 	compatible = "microsoft,romulus15", "qcom,x1e80100";
+@@ -330,3 +330,12 @@ &iris {
+ 
+ 	status = "okay";
  };
 +
 +&usb_1_ss0_qmpphy {
