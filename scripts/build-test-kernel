@@ -26,7 +26,7 @@ cd "$work/recipe"
 sed -i \
   -e "s/^_kernel=linux-omarchy\$/_kernel=$name/" \
   -e "s/^pkgdesc=.*/pkgdesc='Omarchy Linux for aarch64 with Surface Laptop 7 USB4 patches (test build, not for distribution)'/" \
-  -e '/^  "\$_kernel-dtbs"$/d' \
+  -e 's/^\( *\)"\$_kernel-dtbs"$/\1linux-omarchy-dtbs/' \
   -e '/^  conflicts=(linux-omarchy-n1x.*)$/d' \
   -e '/^  replaces=(linux-omarchy-n1x.*)$/d' \
   -e '/^  "\$_kernel-nvidia-open"$/d' \
