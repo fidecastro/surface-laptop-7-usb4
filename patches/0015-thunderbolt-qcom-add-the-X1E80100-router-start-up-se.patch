@@ -26,14 +26,14 @@ is accepted, by size and SHA-256. There is no warm restart.
 Assisted-by: OpenAI Codex
 Assisted-by: Claude Fable 5.2
 ---
- drivers/thunderbolt/Kconfig             |  12 ++-
+ drivers/thunderbolt/Kconfig             |  12 +-
  drivers/thunderbolt/qcom-usb4-drom.c    |  20 +++-
  drivers/thunderbolt/qcom-usb4-drom.h    |   2 +
- drivers/thunderbolt/qcom-usb4-mcu.c     |  51 ++++++++++
+ drivers/thunderbolt/qcom-usb4-mcu.c     |  51 +++++++++
  drivers/thunderbolt/qcom-usb4-mcu.h     |   7 ++
- drivers/thunderbolt/qcom-usb4-startup.c | 119 +++++++++++++++++++++++-
- drivers/thunderbolt/qcom-usb4-startup.h |  14 +++
- 7 files changed, 221 insertions(+), 4 deletions(-)
+ drivers/thunderbolt/qcom-usb4-startup.c | 141 +++++++++++++++++++++++-
+ drivers/thunderbolt/qcom-usb4-startup.h |  21 ++++
+ 7 files changed, 250 insertions(+), 4 deletions(-)
 
 diff --git a/drivers/thunderbolt/Kconfig b/drivers/thunderbolt/Kconfig
 index 62c43c62d..c01b4890d 100644
@@ -194,10 +194,10 @@ index 531e297da..0cd26d8cd 100644
   * Upload a caller-selected immutable image and generated DROM while stopped.
   * serial and router must be validated hardware identity, as for the DROM
 diff --git a/drivers/thunderbolt/qcom-usb4-startup.c b/drivers/thunderbolt/qcom-usb4-startup.c
-index 0fbdd2ee4..8aa669b60 100644
+index 0fbdd2ee4..0be095dd6 100644
 --- a/drivers/thunderbolt/qcom-usb4-startup.c
 +++ b/drivers/thunderbolt/qcom-usb4-startup.c
-@@ -11,11 +11,23 @@
+@@ -11,11 +11,26 @@
   * be accessed with the router's tunnelled PCIe power domain on: without it the
   * access resets the SoC. The adapter bits and the set-up routine stay after
   * PHY_COMPOSITE, where the platform's Windows driver has them.
@@ -216,12 +216,15 @@ index 0fbdd2ee4..8aa669b60 100644
 +#include <crypto/sha2.h>
  #include <linux/array_size.h>
  #include <linux/bits.h>
++#include <linux/delay.h>
  #include <linux/errno.h>
++#include <linux/moduleparam.h>
++#include <linux/printk.h>
 +#include <linux/string.h>
  
  #include "qcom-usb4-drom.h"
  #include "qcom-usb4-fw.h"
-@@ -27,7 +39,9 @@ enum start_kind {
+@@ -27,7 +42,9 @@ enum start_kind {
  	START_DELAY,
  	START_CLEAR_1200C,
  	START_UPLOAD,
@@ -231,7 +234,7 @@ index 0fbdd2ee4..8aa669b60 100644
  	START_V2_SETUP,
  	START_MCU,
  	START_PRESET,
-@@ -145,6 +159,66 @@ static const struct start_operation start_operations[] = {
+@@ -145,6 +162,66 @@ static const struct start_operation start_operations[] = {
  	SPECIAL(PCIE_POLICY, START_PCIE),
  };
  
@@ -298,7 +301,7 @@ index 0fbdd2ee4..8aa669b60 100644
  /*
   * Warm restart after system sleep. The router kept its configuration and the
   * halted MCU its RAM, so no reset, firmware upload or DROM write is repeated.
-@@ -177,14 +251,22 @@ static int start_router(const struct qcom_usb4_start_config *cfg)
+@@ -177,14 +254,22 @@ static int start_router(const struct qcom_usb4_start_config *cfg)
  {
  	switch (cfg->profile) {
  	case QCOM_USB4_START_SURFACE_A8_PORT0:
@@ -321,7 +324,7 @@ index 0fbdd2ee4..8aa669b60 100644
  static bool start_applies(const struct start_operation *op,
  			  const struct qcom_usb4_start_config *cfg)
  {
-@@ -214,12 +296,35 @@ static int start_validate(const struct qcom_usb4_start_config *cfg,
+@@ -214,12 +299,35 @@ static int start_validate(const struct qcom_usb4_start_config *cfg,
  	    (cfg->pcie_policy != QCOM_USB4_START_PCIE_SKIP &&
  	     cfg->pcie_policy != QCOM_USB4_START_PCIE_ENABLE))
  		return -EINVAL;
@@ -358,7 +361,7 @@ index 0fbdd2ee4..8aa669b60 100644
  	switch (router) {
  	case 0:
  		if (mcu->layout != QCOM_USB4_MCU_LEGACY ||
-@@ -292,8 +397,14 @@ static int start_execute(const struct start_operation *op,
+@@ -292,8 +400,14 @@ static int start_execute(const struct start_operation *op,
  		return start_clear_1200c(ops, ctx);
  	case START_UPLOAD:
  		return qcom_usb4_mcu_upload(cfg->mcu, cfg->firmware, cfg->firmware_size);
@@ -373,7 +376,50 @@ index 0fbdd2ee4..8aa669b60 100644
  	case START_V2_SETUP:
  		for (i = 0; i < ARRAY_SIZE(start_v2_setup); i++) {
  			ret = ops->update_router(ctx, start_v2_setup[i].offset,
-@@ -371,6 +482,10 @@ int qcom_usb4_startup_run(struct qcom_usb4_start_state *state,
+@@ -321,6 +435,21 @@ static int start_execute(const struct start_operation *op,
+ 	return -EINVAL;
+ }
+ 
++static unsigned int start_trace_ms;
++module_param(start_trace_ms, uint, 0644);
++MODULE_PARM_DESC(start_trace_ms,
++		 "Log each start-up step and wait this many ms before it (bring-up aid; default 0: off)");
++
++void qcom_usb4_startup_trace(const char *what, unsigned int number)
++{
++	unsigned int ms = READ_ONCE(start_trace_ms);
++
++	if (!ms)
++		return;
++	pr_info("qcom-usb4 trace: next: %s %u\n", what, number);
++	msleep(ms);
++}
++
+ static int start_run_table(struct qcom_usb4_start_state *state,
+ 			   const struct start_operation *table, unsigned int count,
+ 			   const struct qcom_usb4_start_config *cfg,
+@@ -333,6 +462,8 @@ static int start_run_table(struct qcom_usb4_start_state *state,
+ 		if (!start_applies(&table[i], cfg))
+ 			continue;
+ 		state->active_step = table[i].step;
++		qcom_usb4_startup_trace("table index", i);
++		qcom_usb4_startup_trace("  which is step", table[i].step);
+ 		ret = start_execute(&table[i], state, cfg, ops, context);
+ 		if (ret) {
+ 			state->error = ret < 0 ? ret : -EPROTO;
+@@ -361,16 +492,22 @@ int qcom_usb4_startup_run(struct qcom_usb4_start_state *state,
+ 	state->last_completed_step = QCOM_USB4_START_NONE;
+ 	state->shared_offset = 0;
+ 	state->error = 0;
++	qcom_usb4_startup_trace("validate", 0);
+ 	ret = start_validate(cfg, ops);
+ 	if (ret)
+ 		goto failed;
+ 	state->last_completed_step = state->active_step;
+ 	state->active_step = QCOM_USB4_START_OWNER_CHECK;
++	qcom_usb4_startup_trace("owner check", 0);
+ 	ret = ops->owner_check(context, cfg);
+ 	if (ret)
  		goto failed;
  	state->last_completed_step = state->active_step;
  
@@ -384,7 +430,7 @@ index 0fbdd2ee4..8aa669b60 100644
  	return start_run_table(state, start_operations, ARRAY_SIZE(start_operations),
  			       cfg, ops, context);
  
-@@ -389,6 +504,8 @@ int qcom_usb4_startup_resume(struct qcom_usb4_start_state *state,
+@@ -389,6 +526,8 @@ int qcom_usb4_startup_resume(struct qcom_usb4_start_state *state,
  		return -EINVAL;
  	if (state->phase != QCOM_USB4_START_COMPLETE)
  		return -EINVAL;
@@ -394,7 +440,7 @@ index 0fbdd2ee4..8aa669b60 100644
  	state->last_completed_step = QCOM_USB4_START_NONE;
  	state->error = 0;
 diff --git a/drivers/thunderbolt/qcom-usb4-startup.h b/drivers/thunderbolt/qcom-usb4-startup.h
-index 45dd8dad8..af59f6615 100644
+index 45dd8dad8..99aa4c68b 100644
 --- a/drivers/thunderbolt/qcom-usb4-startup.h
 +++ b/drivers/thunderbolt/qcom-usb4-startup.h
 @@ -11,6 +11,9 @@ enum qcom_usb4_start_profile {
@@ -425,6 +471,20 @@ index 45dd8dad8..af59f6615 100644
  };
  
  struct qcom_usb4_start_config {
+@@ -152,6 +166,13 @@ int qcom_usb4_startup_run(struct qcom_usb4_start_state *state,
+ 			const struct qcom_usb4_start_config *cfg,
+ 			const struct qcom_usb4_start_ops *ops, void *context);
+ 
++/*
++ * Bring-up aid, off unless the start_trace_ms parameter is set: log what is
++ * about to be done and then wait that long, so that the line reaches a log
++ * on disk before a step that resets the machine.
++ */
++void qcom_usb4_startup_trace(const char *what, unsigned int number);
++
+ /*
+  * Warm restart of a router whose cold start completed and whose MCU the owner
+  * halted for system sleep (after the firmware stop command), with the router
 -- 
 2.56.1
 

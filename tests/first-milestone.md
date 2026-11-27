@@ -65,6 +65,20 @@ The same with `a800000.usb` and PCI domain 0001. The Thunderbolt names start
 with `0-` here too: only one router runs at a time, and its domain is numbered
 from zero again each time.
 
+## If the laptop resets
+
+The kernel log of the last seconds is lost with it. To find the step, boot
+the test entry again and, before plugging the dock in:
+
+```
+echo 50 | sudo tee /sys/module/thunderbolt_qcom/parameters/start_trace_ms
+sudo tests/capture-kmsg
+```
+
+The driver then names each start-up step and waits 50 ms before doing it, and
+the capture forces every line to disk. Plug the dock in. After the reset the
+last line of `/var/tmp/sl7-usb4-kmsg.log` names the step that did it.
+
 ## Not part of this milestone
 
 Binding `amdgpu` or the audio driver, which means unprotected DMA here;

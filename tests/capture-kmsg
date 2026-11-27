@@ -1,0 +1,25 @@
+#!/bin/bash
+
+# Write new kernel messages to a file, forcing each line to disk before the
+# next is read, so that the lines before a sudden reset survive it. Run as
+# root, leave it running, then do the test. Ctrl-C stops it.
+#
+# Usage: capture-kmsg [file]     (default /var/tmp/sl7-usb4-kmsg.log)
+#
+# For a reset during router start-up, first make the driver name each step and
+# wait before it:
+#   echo 50 > /sys/module/thunderbolt_qcom/parameters/start_trace_ms
+#
+# The file holds raw kernel messages: keep it local.
+
+set -u
+out=${1:-/var/tmp/sl7-usb4-kmsg.log}
+[[ $EUID -eq 0 ]] || { echo "capture-kmsg: run as root" >&2; exit 1; }
+printf '== capture started %s, kernel %s, start_trace_ms=%s\n' "$(date -u +%FT%TZ)" "$(uname -r)" \
+  "$(cat /sys/module/thunderbolt_qcom/parameters/start_trace_ms 2>/dev/null)" >>"$out"
+sync "$out"
+echo "Writing new kernel messages to $out; Ctrl-C to stop."
+dmesg --follow-new | while IFS= read -r line; do
+  printf '%s\n' "$line" >>"$out"
+  sync "$out"
+done
