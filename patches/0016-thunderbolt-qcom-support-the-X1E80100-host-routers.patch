@@ -31,11 +31,11 @@ Assisted-by: Claude Fable 5.2
 ---
  drivers/thunderbolt/path.c           |   6 +
  drivers/thunderbolt/qcom-usb4-host.c | 393 +++++++++++++++++++++++----
- drivers/thunderbolt/tb.c             |  19 +-
+ drivers/thunderbolt/tb.c             |  29 +-
  drivers/thunderbolt/tb.h             |   7 +
  drivers/thunderbolt/tunnel.c         |   8 +
- include/linux/thunderbolt.h          |   3 +
- 6 files changed, 381 insertions(+), 55 deletions(-)
+ include/linux/thunderbolt.h          |   9 +
+ 6 files changed, 396 insertions(+), 56 deletions(-)
 
 diff --git a/drivers/thunderbolt/path.c b/drivers/thunderbolt/path.c
 index b2c322e76..79b775c54 100644
@@ -749,7 +749,7 @@ index a9ecf8438..89120b9c3 100644
 +MODULE_DESCRIPTION("Qualcomm Glymur and X1E80100 USB4 host router");
  MODULE_LICENSE("GPL");
 diff --git a/drivers/thunderbolt/tb.c b/drivers/thunderbolt/tb.c
-index a23bba671..be0672a06 100644
+index a23bba671..30761b165 100644
 --- a/drivers/thunderbolt/tb.c
 +++ b/drivers/thunderbolt/tb.c
 @@ -56,6 +56,21 @@ MODULE_PARM_DESC(asym_threshold,
@@ -792,6 +792,30 @@ index a23bba671..be0672a06 100644
  		return 0;
  
  	if (tb_route(sw)) {
+@@ -3133,7 +3148,8 @@ static void tb_stop(struct tb *tb)
+ 		 * Other protocol tunnels can be left intact.
+ 		 */
+ 		if (tb_tunnel_is_dma(tunnel) ||
+-		    (tb_tunnel_is_dp(tunnel) && !tb_tunnel_is_active(tunnel)))
++		    (tb_tunnel_is_dp(tunnel) && !tb_tunnel_is_active(tunnel)) ||
++		    (tb_tunnel_is_usb3(tunnel) && tb->nhi->usb3_start_deferred))
+ 			tb_tunnel_deactivate(tunnel);
+ 		tb_tunnel_put(tunnel);
+ 	}
+@@ -3198,6 +3214,13 @@ static int tb_start(struct tb *tb, bool reset)
+ 	bool discover = true;
+ 	int ret;
+ 
++	/* Before anything can ask for a USB3 tunnel, see @usb3_start_deferred. */
++	if (tb->nhi->usb3_start_deferred) {
++		tcm->usb3_deferred = true;
++		tcm->usb3_skipped = false;
++		tcm->usb3_resume_at = jiffies;
++	}
++
+ 	tb->root_switch = tb_switch_alloc(tb, &tb->dev, 0);
+ 	if (IS_ERR(tb->root_switch))
+ 		return dev_err_probe(tb->nhi->dev, PTR_ERR(tb->root_switch),
 diff --git a/drivers/thunderbolt/tb.h b/drivers/thunderbolt/tb.h
 index e3f071e5a..4da344ce8 100644
 --- a/drivers/thunderbolt/tb.h
@@ -853,23 +877,29 @@ index b1794c557..be9d723e7 100644
  		if (res) {
  			if (res == -EINPROGRESS)
 diff --git a/include/linux/thunderbolt.h b/include/linux/thunderbolt.h
-index ca25440e9..b740a4cc4 100644
+index ca25440e9..bfea871a9 100644
 --- a/include/linux/thunderbolt.h
 +++ b/include/linux/thunderbolt.h
-@@ -514,6 +514,8 @@ void tb_service_properties_changed(struct tb_service *svc);
+@@ -514,6 +514,13 @@ void tb_service_properties_changed(struct tb_service *svc);
   *			  native ports it tunnels for, without device links
   *			  from the connection manager: they are below it in
   *			  the device hierarchy, or the NHI's glue links them.
 + * @no_usb3_tunnel: The USB3 adapters of the host router lead to no running
 + *		    controller: no USB3 tunnel is created.
++ * @usb3_start_deferred: No USB3 tunnel is created when the domain starts
++ *			 either, for the same reason: the NHI's glue calls
++ *			 tb_domain_resume_usb3() once the controller runs.
++ *			 The USB3 tunnels are deactivated when the domain
++ *			 stops, because that controller then goes away.
   * @usb3_resume_deferred: The USB3 tunnels are not re-activated when the
   *			  domain resumes in the noirq phase, and none is
   *			  created from then on. The controller they lead to
-@@ -540,6 +542,7 @@ struct tb_nhi {
+@@ -540,6 +547,8 @@ struct tb_nhi {
  	bool going_away;
  	bool iommu_dma_protection;
  	bool native_ports_ordered;
 +	bool no_usb3_tunnel;
++	bool usb3_start_deferred;
  	bool usb3_resume_deferred;
  	struct work_struct interrupt_work;
  	u32 hop_count;

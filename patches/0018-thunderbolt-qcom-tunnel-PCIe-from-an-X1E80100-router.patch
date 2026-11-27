@@ -15,16 +15,16 @@ when a router stops.
 
 Assisted-by: Claude Fable 5.2
 ---
- drivers/thunderbolt/qcom-usb4-host.c | 95 ++++++++++++++++++++++++----
- drivers/thunderbolt/qcom-usb4-pcie.c | 89 +++++++++++++++++++++++---
- drivers/thunderbolt/qcom-usb4-pcie.h |  7 +-
- 3 files changed, 170 insertions(+), 21 deletions(-)
+ drivers/thunderbolt/qcom-usb4-host.c | 261 +++++++++++++++++++++++++--
+ drivers/thunderbolt/qcom-usb4-pcie.c |  89 ++++++++-
+ drivers/thunderbolt/qcom-usb4-pcie.h |   7 +-
+ 3 files changed, 328 insertions(+), 29 deletions(-)
 
 diff --git a/drivers/thunderbolt/qcom-usb4-host.c b/drivers/thunderbolt/qcom-usb4-host.c
-index 89120b9c3..19770007f 100644
+index 89120b9c3..64e0d98ad 100644
 --- a/drivers/thunderbolt/qcom-usb4-host.c
 +++ b/drivers/thunderbolt/qcom-usb4-host.c
-@@ -187,6 +187,16 @@ static const struct qcom_usb4_soc_data qcom_usb4_glymur_data = {
+@@ -187,6 +187,21 @@ static const struct qcom_usb4_soc_data qcom_usb4_glymur_data = {
  	.preset = 0x4421,
  };
  
@@ -38,10 +38,15 @@ index 89120b9c3..19770007f 100644
 +MODULE_PARM_DESC(usb3_tunnel,
 +		 "X1E80100: allow USB3 tunnels with the USB controller unbound (bring-up aid; default: no)");
 +
++static bool native_handoff;
++module_param(native_handoff, bool, 0644);
++MODULE_PARM_DESC(native_handoff,
++		 "X1E80100: bind the port's USB controller again while the router runs (default N)");
++
  static const struct qcom_usb4_soc_data qcom_usb4_x1e80100_data = {
  	.routers = qcom_usb4_x1e80100_routers,
  	.num_routers = ARRAY_SIZE(qcom_usb4_x1e80100_routers),
-@@ -247,6 +257,8 @@ struct qcom_usb4_host {
+@@ -247,6 +262,8 @@ struct qcom_usb4_host {
  	struct reset_control *dp_reset;
  	struct pinctrl *pinctrl;
  	struct pinctrl_state *pins[QCOM_USB4_PIN_COUNT];
@@ -50,15 +55,29 @@ index 89120b9c3..19770007f 100644
  	struct regmap *tcsr;
  	struct phy *phy;
  	/* The power domains of a router with more than one, else NULL. */
-@@ -316,6 +328,7 @@ struct qcom_usb4_host {
+@@ -316,6 +333,21 @@ struct qcom_usb4_host {
  	bool mcu_irq_enabled;
  	/* X1E80100: the native USB controller is unbound while the router runs. */
  	bool native_released;
++	/*
++	 * X1E80100 with native_handoff: the controller is bound again once
++	 * the router is up (@guest_attached), as the far end of the USB3
++	 * tunnel, and unbound before the router stops. @handoff is the
++	 * parameter as it was when this session started. @session counts
++	 * the starts; the USB3 tunnels wait for the xHCI of this session
++	 * (@usb3_retry_armed, @usb3_retry_session).
++	 */
++	bool handoff;
++	bool guest_attached;
++	unsigned int session;
++	bool usb3_retry_armed;
++	unsigned int usb3_retry_session;
++	struct work_struct usb3_retry_work;
 +	const char *fw_name;
  	/* Runtime PM reference, interconnect votes and clocks while running. */
  	bool powered;
  	/* X1E80100: the MISC resets are held since the last stop. */
-@@ -442,10 +455,12 @@ static int qcom_usb4_host_provider_x1e80100(struct qcom_usb4_host *host,
+@@ -442,10 +474,12 @@ static int qcom_usb4_host_provider_x1e80100(struct qcom_usb4_host *host,
  
  	switch (step) {
  	case QCOM_USB4_START_PHY_PREPARE:
@@ -71,7 +90,154 @@ index 89120b9c3..19770007f 100644
  		ret = phy_init(host->phy);
  		if (ret)
  			return ret;
-@@ -981,6 +996,14 @@ static void qcom_usb4_host_stop_hardware(struct qcom_usb4_host *host)
+@@ -835,6 +869,8 @@ static int qcom_usb4_host_match_xhci(struct device *dev, const void *data)
+ 	return dev->driver && !strcmp(dev->driver->name, "xhci-hcd");
+ }
+ 
++static void qcom_usb4_host_release_xhci(struct qcom_usb4_host *host);
++
+ static void qcom_usb4_host_hold_xhci(struct qcom_usb4_host *host)
+ {
+ 	struct device *xhci;
+@@ -847,10 +883,113 @@ static void qcom_usb4_host_hold_xhci(struct qcom_usb4_host *host)
+ 	xhci = device_find_child(host->tunnel_ctrl, NULL, qcom_usb4_host_match_xhci);
+ 	if (!xhci)
+ 		return;
+-	ret = pm_runtime_get_sync(xhci);
+-	if (ret < 0)
++	ret = pm_runtime_resume_and_get(xhci);
++	if (ret < 0) {
+ 		dev_warn(host->dev, "%s runtime resume failed: %d\n", dev_name(xhci), ret);
++		put_device(xhci);
++		return;
++	}
+ 	host->xhci = xhci;
++	/* The USB3 tunnels waited for this controller, see @handoff. */
++	if (host->handoff) {
++		host->usb3_retry_armed = true;
++		host->usb3_retry_session = host->session;
++		schedule_work(&host->usb3_retry_work);
++	}
++}
++
++/*
++ * The USB3 tunnels of a session that started without them. Acts only for the
++ * session and the xHCI it was asked for: a stop closes it under the host lock
++ * and then waits for it, before the domain goes.
++ */
++static void qcom_usb4_host_usb3_retry_work(struct work_struct *work)
++{
++	struct qcom_usb4_host *host = container_of(work, struct qcom_usb4_host,
++						   usb3_retry_work);
++	struct tb *tb;
++	int ret;
++
++	mutex_lock(&host->lock);
++	if (!host->usb3_retry_armed || !host->started || !host->xhci ||
++	    host->usb3_retry_session != host->session) {
++		mutex_unlock(&host->lock);
++		return;
++	}
++	host->usb3_retry_armed = false;
++	tb = tb_domain_get(dev_get_drvdata(host->dev));
++	mutex_unlock(&host->lock);
++
++	qcom_usb4_startup_trace("USB3 tunnels, controller ready, router", host->port);
++	ret = tb_domain_resume_usb3(tb);
++	if (ret)
++		dev_warn(host->dev, "USB3 tunnel not created: %d\n", ret);
++	tb_domain_put(tb);
++}
++
++/* No USB3 tunnel is asked for from here on; called before the domain goes. */
++static void qcom_usb4_host_usb3_retry_close(struct qcom_usb4_host *host)
++{
++	mutex_lock(&host->lock);
++	host->usb3_retry_armed = false;
++	host->session++;
++	mutex_unlock(&host->lock);
++	cancel_work_sync(&host->usb3_retry_work);
++}
++
++static void qcom_usb4_host_pipe_state(struct qcom_usb4_host *host, const char *when)
++{
++	u32 mux, native, router;
++
++	if (!host->soc->x1e80100 ||
++	    x1e80100_gcc_usb4_pipe_state(host->port, &mux, &native, &router))
++		return;
++	dev_info(host->dev,
++		 "PIPE clocks, %s: selector %u, native branch %#x (on %u hwcg %u off %u), router branch %#x (on %u hwcg %u off %u)\n",
++		 when, mux & 3, native, native & 1, (native >> 1) & 1, native >> 31,
++		 router, router & 1, (router >> 1) & 1, router >> 31);
++}
++
++/*
++ * X1E80100 with native_handoff: the port's USB controller, bound while the
++ * router owns the lanes. The PHY only counts it (it is neither programmed
++ * nor stopped for it), and it must be gone again before the PHY is powered
++ * off: the PHY refuses that otherwise.
++ */
++static void qcom_usb4_host_guest_attach(struct qcom_usb4_host *host)
++{
++	int ret;
++
++	if (!host->handoff || !host->native_released)
++		return;
++	qcom_usb4_host_pipe_state(host, "router up, before the USB controller");
++	qcom_usb4_startup_trace("bind the port's USB controller into the session, router",
++				host->port);
++	host->guest_attached = true;
++	ret = device_attach(host->tunnel_ctrl);
++	if (ret == 1)
++		dev_dbg(host->dev, "%s bound for the USB4 session\n",
++			dev_name(host->tunnel_ctrl));
++	else if (!ret)
++		dev_warn(host->dev, "%s has no driver yet; USB3 tunnels wait for it\n",
++			 dev_name(host->tunnel_ctrl));
++	else
++		dev_warn(host->dev, "%s not bound for the USB4 session: %d\n",
++			 dev_name(host->tunnel_ctrl), ret);
++	qcom_usb4_host_pipe_state(host, "after the USB controller");
++}
++
++static void qcom_usb4_host_guest_detach(struct qcom_usb4_host *host)
++{
++	if (!host->guest_attached)
++		return;
++	mutex_lock(&host->lock);
++	qcom_usb4_host_release_xhci(host);
++	mutex_unlock(&host->lock);
++	dev_dbg(host->dev, "unbinding %s before the router stops\n",
++		dev_name(host->tunnel_ctrl));
++	device_release_driver(host->tunnel_ctrl);
++	host->guest_attached = false;
+ }
+ 
+ static void qcom_usb4_host_release_xhci(struct qcom_usb4_host *host)
+@@ -901,6 +1040,9 @@ static void qcom_usb4_host_stop_hardware(struct qcom_usb4_host *host)
+ 	/* The tunnelled root complex uses router registers until it is gone. */
+ 	qcom_usb4_pcie_router_stopping(&host->pcie);
+ 	qcom_usb4_dp_stop(host->dp);
++	/* The domain and its USB3 tunnels are gone; the PHY is still up. */
++	qcom_usb4_host_usb3_retry_close(host);
++	qcom_usb4_host_guest_detach(host);
+ 	mutex_lock(&host->lock);
+ 	/* An MCU halted for sleep that did not warm-start cannot take commands. */
+ 	if (host->soc->x1e80100) {
+@@ -952,6 +1094,11 @@ static void qcom_usb4_host_stop_hardware(struct qcom_usb4_host *host)
+ 	}
+ 	if (host->phy_powered) {
+ 		ret = phy_power_off(host->phy);
++		/*
++		 * -EBUSY: the USB controller still counts on the lanes. They
++		 * stay powered and owned by the router, and the next stop
++		 * tries again.
++		 */
+ 		if (ret)
+ 			dev_err(host->dev, "USB4 PHY power off failed: %d\n", ret);
+ 		else
+@@ -981,6 +1128,14 @@ static void qcom_usb4_host_stop_hardware(struct qcom_usb4_host *host)
  		if (ret)
  			dev_warn(host->dev, "router reset assert at stop failed: %d\n", ret);
  	}
@@ -86,7 +252,7 @@ index 89120b9c3..19770007f 100644
  	/*
  	 * Nothing is left running; a repeated stop has nothing to undo. A
  	 * failed X1E80100 start is undone as far as a completed one.
-@@ -1074,9 +1097,12 @@ static int qcom_usb4_host_get_resources(struct qcom_usb4_host *host)
+@@ -1074,9 +1229,12 @@ static int qcom_usb4_host_get_resources(struct qcom_usb4_host *host)
  	host->nhi_irq = platform_get_irq_byname(pdev, "nhi");
  	if (host->nhi_irq < 0)
  		return host->nhi_irq;
@@ -102,7 +268,7 @@ index 89120b9c3..19770007f 100644
  
  	host->num_clks = devm_clk_bulk_get_all(dev, &host->clks);
  	if (host->num_clks <= 0)
-@@ -1110,6 +1136,14 @@ static int qcom_usb4_host_get_resources(struct qcom_usb4_host *host)
+@@ -1110,6 +1268,14 @@ static int qcom_usb4_host_get_resources(struct qcom_usb4_host *host)
  			return dev_err_probe(dev, PTR_ERR(host->pins[i]),
  					     "pinctrl state %s\n", qcom_usb4_pin_names[i]);
  	}
@@ -117,7 +283,7 @@ index 89120b9c3..19770007f 100644
  
  	host->tcsr = syscon_regmap_lookup_by_phandle(dev->of_node, "qcom,tcsr");
  	if (IS_ERR(host->tcsr))
-@@ -1169,6 +1203,7 @@ static int qcom_usb4_host_clocks_enable(struct qcom_usb4_host *host)
+@@ -1169,6 +1335,7 @@ static int qcom_usb4_host_clocks_enable(struct qcom_usb4_host *host)
  	int i, ret, failed = 0;
  
  	for (i = 0; i < host->num_clks; i++) {
@@ -125,7 +291,7 @@ index 89120b9c3..19770007f 100644
  		ret = clk_prepare_enable(host->clks[i].clk);
  		if (ret) {
  			dev_warn(host->dev, "clock %s enable failed: %d\n",
-@@ -1194,11 +1229,13 @@ static int qcom_usb4_host_power_on(struct qcom_usb4_host *host)
+@@ -1194,11 +1361,13 @@ static int qcom_usb4_host_power_on(struct qcom_usb4_host *host)
  
  	if (host->powered)
  		return 0;
@@ -139,20 +305,40 @@ index 89120b9c3..19770007f 100644
  	ret = icc_set_bw(host->icc_ddr, 0, QCOM_USB4_DDR_PEAK_BW);
  	if (ret)
  		dev_warn(host->dev, "usb4-ddr bandwidth vote failed: %d\n", ret);
-@@ -1329,6 +1366,12 @@ static int qcom_usb4_host_probe_nhi(struct qcom_usb4_host *host)
+@@ -1329,6 +1498,16 @@ static int qcom_usb4_host_probe_nhi(struct qcom_usb4_host *host)
  	 */
  	nhi->native_ports_ordered = true;
  	nhi->usb3_resume_deferred = true;
 +	/*
 +	 * X1E80100: the port's USB controller is unbound while the router
-+	 * runs (qcom_usb4_host_native_release()), so the router's USB3 adapter
-+	 * leads nowhere. Activating a USB3 path on it reset the machine.
++	 * starts (qcom_usb4_host_native_release()). Without native_handoff it
++	 * stays unbound and the router's USB3 adapter leads nowhere:
++	 * activating a USB3 path on it reset the machine. With it, the USB3
++	 * tunnels wait for the controller's xHCI.
 +	 */
-+	nhi->no_usb3_tunnel = host->soc->x1e80100 && !READ_ONCE(usb3_tunnel);
++	nhi->no_usb3_tunnel = host->soc->x1e80100 &&
++			      !(READ_ONCE(usb3_tunnel) && host->handoff);
++	nhi->usb3_start_deferred = host->soc->x1e80100 && host->handoff;
  
  	/* nhi_probe() drops one runtime reference; balance it here. */
  	pm_runtime_get_noresume(host->dev);
-@@ -1486,19 +1529,32 @@ static int qcom_usb4_host_acquire(struct qcom_usb4_host *host)
+@@ -1353,6 +1532,7 @@ static int qcom_usb4_host_probe_nhi(struct qcom_usb4_host *host)
+ static void qcom_usb4_host_stop_all(struct qcom_usb4_host *host)
+ {
+ 	if (host->nhi_probed) {
++		qcom_usb4_host_usb3_retry_close(host);
+ 		/* Domain removal ends in our NHI shutdown, which stops the hardware. */
+ 		nhi_remove(&host->qnhi.nhi);
+ 		host->nhi_probed = false;
+@@ -1479,6 +1659,7 @@ static void qcom_usb4_host_release(struct qcom_usb4_host *host)
+ 	host->released = true;
+ 	qcom_usb4_host_usb_host_return(host, sw);
+ 	qcom_usb4_host_native_return(host);
++	qcom_usb4_host_pipe_state(host, "native, after the session");
+ }
+ 
+ static int qcom_usb4_host_acquire(struct qcom_usb4_host *host)
+@@ -1486,19 +1667,34 @@ static int qcom_usb4_host_acquire(struct qcom_usb4_host *host)
  	int ret;
  
  	dev_dbg(host->dev, "USB4 partner: starting USB4 host router %u\n", host->port);
@@ -168,6 +354,8 @@ index 89120b9c3..19770007f 100644
  	ret = qcom_usb4_nhi_reset(&host->qnhi);
  	if (ret)
  		return ret;
++	host->handoff = host->soc->x1e80100 && READ_ONCE(native_handoff);
++	qcom_usb4_host_pipe_state(host, "native, before the session");
 +	qcom_usb4_startup_trace("unbind the port's USB controller, router", host->port);
  	qcom_usb4_host_native_release(host);
 +	qcom_usb4_startup_trace("power on", 0);
@@ -185,7 +373,64 @@ index 89120b9c3..19770007f 100644
  	host->event_consumer = 0;
  	/* The X1E80100 firmware's event ring is not known to have this format. */
  	if (!host->soc->x1e80100) {
-@@ -2085,7 +2141,8 @@ static int qcom_usb4_host_probe(struct platform_device *pdev)
+@@ -1508,6 +1704,12 @@ static int qcom_usb4_host_acquire(struct qcom_usb4_host *host)
+ 	}
+ 	qcom_usb4_dp_restart(host->dp);
+ 	qcom_usb4_pcie_router_started(&host->pcie);
++	/*
++	 * Before the domain exists: binding the controller pulses its block
++	 * reset, and the NHI probe that follows shows whether the router
++	 * still answers.
++	 */
++	qcom_usb4_host_guest_attach(host);
+ 
+ 	ret = qcom_usb4_host_probe_nhi(host);
+ 	if (ret) {
+@@ -1986,9 +2188,9 @@ static int qcom_usb4_host_link_controller(struct qcom_usb4_host *host)
+ 	int ret = 0;
+ 
+ 	/*
+-	 * X1E80100: the controller is only taken off the port while the
+-	 * router runs and tunnels nothing through it, so the router names it
+-	 * itself and the controller's driver is told nothing.
++	 * X1E80100: the router names the controller itself and the
++	 * controller's driver is told nothing: it is taken off the port while
++	 * the router starts, and stays off unless native_handoff is set.
+ 	 */
+ 	if (host->soc->x1e80100) {
+ 		struct platform_device *usb;
+@@ -2000,9 +2202,11 @@ static int qcom_usb4_host_link_controller(struct qcom_usb4_host *host)
+ 			return dev_err_probe(host->dev, -EPROBE_DEFER,
+ 					     "the port's USB controller is not there yet\n");
+ 		ret = devm_add_action_or_reset(host->dev, qcom_usb4_host_put_ctrl, &usb->dev);
+-		if (!ret)
+-			host->tunnel_ctrl = &usb->dev;
+-		return ret;
++		if (ret)
++			return ret;
++		host->tunnel_ctrl = &usb->dev;
++		/* With native_handoff its xHCI is held like a tunnelled one. */
++		goto notifier;
+ 	}
+ 
+ 	for_each_node_with_property(np, "usb4-host-interface") {
+@@ -2035,6 +2239,7 @@ static int qcom_usb4_host_link_controller(struct qcom_usb4_host *host)
+ 	}
+ 	if (!host->tunnel_ctrl)
+ 		return 0;
++notifier:
+ 	host->bus_nb.notifier_call = qcom_usb4_host_bus_notify;
+ 	ret = bus_register_notifier(&platform_bus_type, &host->bus_nb);
+ 	if (ret)
+@@ -2058,6 +2263,7 @@ static int qcom_usb4_host_probe(struct platform_device *pdev)
+ 	mutex_init(&host->lock);
+ 	mutex_init(&host->lifecycle_lock);
+ 	INIT_DELAYED_WORK(&host->lifecycle_work, qcom_usb4_host_lifecycle_work);
++	INIT_WORK(&host->usb3_retry_work, qcom_usb4_host_usb3_retry_work);
+ 	host->pending_submode = PHY_SUBMODE_USB4;
+ 	host->phy_submode = PHY_SUBMODE_USB4;
+ 	init_completion(&host->stop_event);
+@@ -2085,7 +2291,8 @@ static int qcom_usb4_host_probe(struct platform_device *pdev)
  				  host->desc->layout == QCOM_USB4_MCU_V2,
  				  host->pds &&
  				  of_property_match_string(dev->of_node, "power-domain-names",
@@ -195,7 +440,7 @@ index 89120b9c3..19770007f 100644
  	if (ret)
  		return dev_err_probe(dev, ret, "tunnelled PCIe root complex\n");
  	ret = qcom_usb4_host_link_controller(host);
-@@ -2127,16 +2184,26 @@ static int qcom_usb4_host_probe(struct platform_device *pdev)
+@@ -2127,16 +2334,26 @@ static int qcom_usb4_host_probe(struct platform_device *pdev)
  	if (ret)
  		goto err_unlist;
  
@@ -226,7 +471,7 @@ index 89120b9c3..19770007f 100644
  					IRQF_ONESHOT | IRQF_NO_SUSPEND, "qcom-usb4-mcu", host);
  	if (ret) {
  		dev_err(dev, "MCU interrupt request failed: %d\n", ret);
-@@ -2174,7 +2241,7 @@ static int qcom_usb4_host_probe(struct platform_device *pdev)
+@@ -2174,7 +2391,7 @@ static int qcom_usb4_host_probe(struct platform_device *pdev)
  	return ret;
  }
  
@@ -235,7 +480,7 @@ index 89120b9c3..19770007f 100644
  {
  	unsigned int i;
  
-@@ -2188,7 +2255,11 @@ static void qcom_usb4_host_teardown(struct qcom_usb4_host *host)
+@@ -2188,7 +2405,11 @@ static void qcom_usb4_host_teardown(struct qcom_usb4_host *host)
  	cancel_delayed_work_sync(&host->lifecycle_work);
  	mutex_lock(&host->lifecycle_lock);
  	qcom_usb4_host_stop_all(host);
@@ -248,7 +493,7 @@ index 89120b9c3..19770007f 100644
  	if (host->fw) {
  		release_firmware(host->fw);
  		host->fw = NULL;
-@@ -2206,7 +2277,7 @@ static void qcom_usb4_host_remove(struct platform_device *pdev)
+@@ -2206,7 +2427,7 @@ static void qcom_usb4_host_remove(struct platform_device *pdev)
  	struct qcom_usb4_host *host = qcom_usb4_host_from_dev(&pdev->dev);
  
  	if (host)
@@ -257,7 +502,7 @@ index 89120b9c3..19770007f 100644
  }
  
  static void qcom_usb4_host_shutdown(struct platform_device *pdev)
-@@ -2214,7 +2285,7 @@ static void qcom_usb4_host_shutdown(struct platform_device *pdev)
+@@ -2214,7 +2435,7 @@ static void qcom_usb4_host_shutdown(struct platform_device *pdev)
  	struct qcom_usb4_host *host = qcom_usb4_host_from_dev(&pdev->dev);
  
  	if (host)

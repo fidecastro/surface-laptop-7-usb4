@@ -32,7 +32,9 @@ returns the port to native USB 3.
 
 What that does not include: no driver is bound to the card (it has no IOMMU
 protection here, so it is held), USB 3 tunnels are off by default because
-activating one reset the laptop, and the trackpad-side root complex runs on
+activating one reset the laptop (`thunderbolt_qcom.native_handoff`, not yet
+run on hardware, binds the port's USB controller into the session for
+them), and the trackpad-side root complex runs on
 INTx with native hotplug off because its MSI and link-down interrupts are
 not known.
 

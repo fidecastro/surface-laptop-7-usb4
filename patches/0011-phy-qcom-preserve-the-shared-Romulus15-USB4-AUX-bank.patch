@@ -9,23 +9,75 @@ words while the PHY still holds its clocks, including failed starts.
 
 Assisted-by: OpenAI Codex
 ---
- drivers/phy/qualcomm/phy-qcom-qmp-combo.c | 60 ++++++++++++++++++++---
- 1 file changed, 52 insertions(+), 8 deletions(-)
+ drivers/phy/qualcomm/phy-qcom-qmp-combo.c | 90 ++++++++++++++++++++---
+ 1 file changed, 81 insertions(+), 9 deletions(-)
 
 diff --git a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
-index a890e7447..54fd33f45 100644
+index a890e7447..0e9fc71c8 100644
 --- a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
 +++ b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
-@@ -2868,6 +2868,8 @@ struct qmp_combo {
+@@ -2867,7 +2867,14 @@ struct qmp_combo {
+ 	bool com_powered_on;
  	u32 usb4_rx_eq;
  	enum x1_phy_phase x1_phase;
++	/*
++	 * USB PHY users that arrived while the router owns the lanes. They
++	 * only count: the PHY is neither programmed nor stopped for them.
++	 */
++	unsigned int x1_usb_guests;
  	bool x1_clamp_was_set;
 +	bool x1_aux_saved;
 +	u32 x1_aux_mode, x1_aux_cfg1;
  
  	struct clk_fixed_rate pipe_clk_fixed;
  	struct clk_hw dp_link_hw;
-@@ -5348,8 +5350,10 @@ static const struct phy_ops qmp_combo_usb_phy_ops = {
+@@ -5063,10 +5070,19 @@ static int qmp_combo_usb_init(struct phy *phy)
+ 	int ret;
+ 
+ 	guard(mutex)(&qmp->phy_mutex);
++	/*
++	 * The router runs on these lanes: the USB controller may be bound
++	 * for the USB3 tunnel, and leaves the PHY as it is.
++	 */
++	if (qmp->x1_phase == X1_PHY_POWERED) {
++		qmp->init_count++;
++		qmp->usb_init_count++;
++		qmp->x1_usb_guests++;
++		return 0;
++	}
+ 	if (qmp->x1_phase != X1_PHY_IDLE)
+ 		return -EBUSY;
+ 
+-
+ 	/* USB4 mode takes precedence, do not reprogram the PHY in that case */
+ 	if (qmp->usb4_init_count) {
+ 		qmp->init_count++;
+@@ -5096,6 +5112,14 @@ static int qmp_combo_usb_exit(struct phy *phy)
+ 
+ 	guard(mutex)(&qmp->phy_mutex);
+ 
++	/* Whatever the router did since: this user never started the PHY. */
++	if (qmp->x1_usb_guests) {
++		qmp->x1_usb_guests--;
++		qmp->init_count--;
++		qmp->usb_init_count--;
++		return 0;
++	}
++
+ 	/* USB4 mode takes precedence, do not reprogram the PHY in that case */
+ 	if (qmp->usb4_init_count) {
+ 		qmp->init_count--;
+@@ -5323,6 +5347,9 @@ static int qmp_combo_usb_phy_power_on(struct phy *phy)
+ 	struct qmp_combo *qmp = phy_get_drvdata(phy);
+ 
+ 	guard(mutex)(&qmp->phy_mutex);
++	/* A guest of the router: nothing to record, see qmp_combo_usb_init(). */
++	if (qmp->x1_phase == X1_PHY_POWERED && qmp->x1_usb_guests)
++		return 0;
+ 	if (qmp->x1_phase != X1_PHY_IDLE)
+ 		return -EBUSY;
+ 	WRITE_ONCE(qmp->usb_powered_on, true);
+@@ -5348,8 +5375,10 @@ static const struct phy_ops qmp_combo_usb_phy_ops = {
  	.owner		= THIS_MODULE,
  };
  
@@ -37,7 +89,7 @@ index a890e7447..54fd33f45 100644
   * excluded and hold provider power across the gap between init and power_on.
   * The host uploads firmware and writes the DROM during this interval.
   */
-@@ -5369,9 +5373,12 @@ static int qmp_combo_x1_usb4_init(struct phy *phy)
+@@ -5369,9 +5398,12 @@ static int qmp_combo_x1_usb4_init(struct phy *phy)
  	    qmp->usb4_rx_eq > 0xff || cfg->num_resets != 2)
  		return -EINVAL;
  
@@ -51,7 +103,7 @@ index a890e7447..54fd33f45 100644
  	ret = regulator_bulk_enable(cfg->num_vregs, qmp->vregs);
  	if (ret)
  		goto put_pm;
-@@ -5420,6 +5427,8 @@ static int qmp_combo_x1_usb4_init(struct phy *phy)
+@@ -5420,6 +5452,8 @@ static int qmp_combo_x1_usb4_init(struct phy *phy)
  	regulator_bulk_disable(cfg->num_vregs, qmp->vregs);
  put_pm:
  	pm_runtime_put(qmp->dev);
@@ -60,7 +112,7 @@ index a890e7447..54fd33f45 100644
  	return ret;
  }
  
-@@ -5457,19 +5466,40 @@ static int qmp_combo_x1_usb4_power_on(struct phy *phy)
+@@ -5457,19 +5491,40 @@ static int qmp_combo_x1_usb4_power_on(struct phy *phy)
  
  	qmp_combo_program_common(qmp, USB4_MODE);
  	qmp->com_powered_on = true;
@@ -106,7 +158,17 @@ index a890e7447..54fd33f45 100644
  }
  
  static int qmp_combo_x1_usb4_power_off(struct phy *phy)
-@@ -5495,6 +5525,19 @@ static int qmp_combo_x1_usb4_exit(struct phy *phy)
+@@ -5479,6 +5534,9 @@ static int qmp_combo_x1_usb4_power_off(struct phy *phy)
+ 	guard(mutex)(&qmp->phy_mutex);
+ 	if (qmp->x1_phase != X1_PHY_POWERED)
+ 		return -EINVAL;
++	/* The USB controller still counts on the lanes: it goes first. */
++	if (qmp->x1_usb_guests)
++		return -EBUSY;
+ 	qmp_combo_usb_power_off(phy);
+ 	qmp->x1_phase = X1_PHY_STOPPED;
+ 	return 0;
+@@ -5495,6 +5553,19 @@ static int qmp_combo_x1_usb4_exit(struct phy *phy)
  		return -EBUSY;
  	if (qmp->x1_phase == X1_PHY_IDLE)
  		return -EINVAL;
@@ -126,7 +188,7 @@ index a890e7447..54fd33f45 100644
  	if (qmp->com_powered_on && cfg->regs[QPHY_USB4_AON_TOGGLE_ENABLE])
  		qphy_setbits(qmp->pcs_aon, cfg->regs[QPHY_USB4_AON_TOGGLE_ENABLE], 1);
  
-@@ -5502,7 +5545,7 @@ static int qmp_combo_x1_usb4_exit(struct phy *phy)
+@@ -5502,7 +5573,7 @@ static int qmp_combo_x1_usb4_exit(struct phy *phy)
  		qphy_clrbits(qmp->pcs_aon, cfg->regs[QPHY_PCS_USB4_CLAMP_ENABLE], CLAMP_EN);
  	ret = reset_control_bulk_assert(cfg->num_resets, qmp->resets);
  	if (ret)
@@ -135,7 +197,7 @@ index a890e7447..54fd33f45 100644
  
  	clk_disable_unprepare(qmp->p2rr2p_pipe_clk);
  	clk_disable_unprepare(qmp->pipe_clk);
-@@ -5514,6 +5557,7 @@ static int qmp_combo_x1_usb4_exit(struct phy *phy)
+@@ -5514,6 +5585,7 @@ static int qmp_combo_x1_usb4_exit(struct phy *phy)
  	qmp->typec_mode_pending = false;
  	qmp->x1_phase = X1_PHY_IDLE;
  	pm_runtime_put(qmp->dev);

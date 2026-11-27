@@ -17,13 +17,13 @@ and were exercised on that machine by bench modules.
 Assisted-by: OpenAI Codex
 Assisted-by: Claude Fable 5.2
 ---
- drivers/clk/qcom/gcc-x1e80100.c        | 162 ++++++++++++++++++++++++-
- include/linux/soc/qcom/x1e80100-usb4.h |  69 +++++++++++
- 2 files changed, 230 insertions(+), 1 deletion(-)
+ drivers/clk/qcom/gcc-x1e80100.c        | 182 ++++++++++++++++++++++++-
+ include/linux/soc/qcom/x1e80100-usb4.h |  80 +++++++++++
+ 2 files changed, 261 insertions(+), 1 deletion(-)
  create mode 100644 include/linux/soc/qcom/x1e80100-usb4.h
 
 diff --git a/drivers/clk/qcom/gcc-x1e80100.c b/drivers/clk/qcom/gcc-x1e80100.c
-index 6ab89c1c2..b04068ee6 100644
+index 6ab89c1c2..404286709 100644
 --- a/drivers/clk/qcom/gcc-x1e80100.c
 +++ b/drivers/clk/qcom/gcc-x1e80100.c
 @@ -7,6 +7,7 @@
@@ -34,7 +34,7 @@ index 6ab89c1c2..b04068ee6 100644
  
  #include <dt-bindings/clock/qcom,x1e80100-gcc.h>
  
-@@ -7477,6 +7478,160 @@ static const struct of_device_id gcc_x1e80100_match_table[] = {
+@@ -7477,6 +7478,180 @@ static const struct of_device_id gcc_x1e80100_match_table[] = {
  };
  MODULE_DEVICE_TABLE(of, gcc_x1e80100_match_table);
  
@@ -191,11 +191,31 @@ index 6ab89c1c2..b04068ee6 100644
 +}
 +EXPORT_SYMBOL_GPL(x1e80100_gcc_usb4_sys_ready);
 +
++int x1e80100_gcc_usb4_pipe_state(unsigned int port, u32 *mux, u32 *native, u32 *router)
++{
++	static const struct { u32 mux, native; } usb34[] = {
++		{ 0x39070, 0x39068 },
++		{ 0xa1070, 0xa1068 },
++	};
++	const struct x1e80100_usb4_gcc_regs *r = x1e80100_usb4_regs(port);
++	int ret;
++
++	if (!r || port >= ARRAY_SIZE(usb34))
++		return -ENODEV;
++	ret = regmap_read(x1e80100_gcc_regmap, usb34[port].mux, mux);
++	if (!ret)
++		ret = regmap_read(x1e80100_gcc_regmap, usb34[port].native, native);
++	if (!ret)
++		ret = regmap_read(x1e80100_gcc_regmap, r->pipe, router);
++	return ret;
++}
++EXPORT_SYMBOL_GPL(x1e80100_gcc_usb4_pipe_state);
++
 +
  static int gcc_x1e80100_probe(struct platform_device *pdev)
  {
  	struct regmap *regmap;
-@@ -7508,7 +7663,12 @@ static int gcc_x1e80100_probe(struct platform_device *pdev)
+@@ -7508,7 +7683,12 @@ static int gcc_x1e80100_probe(struct platform_device *pdev)
  	qcom_branch_set_force_mem_core(regmap, gcc_ufs_phy_ice_core_clk, true);
  	qcom_branch_set_force_mem_core(regmap, gcc_ufs_phy_axi_clk, true);
  
@@ -211,10 +231,10 @@ index 6ab89c1c2..b04068ee6 100644
  static struct platform_driver gcc_x1e80100_driver = {
 diff --git a/include/linux/soc/qcom/x1e80100-usb4.h b/include/linux/soc/qcom/x1e80100-usb4.h
 new file mode 100644
-index 000000000..3d28c381d
+index 000000000..a3ff1f333
 --- /dev/null
 +++ b/include/linux/soc/qcom/x1e80100-usb4.h
-@@ -0,0 +1,69 @@
+@@ -0,0 +1,80 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +/*
 + * X1E80100 GCC operations required by the USB4 host router start-up sequence.
@@ -245,7 +265,18 @@ index 000000000..3d28c381d
 +int x1e80100_gcc_usb4_pipe_hwcg(unsigned int port, bool enable);
 +/* Poll the SYS branch CLK_OFF status clear after reset release. */
 +int x1e80100_gcc_usb4_sys_ready(unsigned int port, unsigned int timeout_us);
++/*
++ * Read only: the selector of the USB controller's PIPE clock, the branch of
++ * the native PHY's PIPE clock and the branch of the router's USB PIPE clock.
++ */
++int x1e80100_gcc_usb4_pipe_state(unsigned int port, u32 *mux, u32 *native, u32 *router);
 +#else
++static inline int x1e80100_gcc_usb4_pipe_state(unsigned int port, u32 *mux,
++					       u32 *native, u32 *router)
++{
++	return -ENODEV;
++}
++
 +static inline int x1e80100_gcc_usb4_rx_select(unsigned int port, bool phy)
 +{
 +	return -ENODEV;
