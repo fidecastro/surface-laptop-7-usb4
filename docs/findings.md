@@ -108,6 +108,26 @@ then held: no driver, bus mastering off. With an IOMMU each function would
 be released once it is seen to be translated. Holding a card stops a
 compliant card. It does not stop a hostile device.
 
+## The hinge-side root's MSI target can be handed out as a DMA address
+
+Found by reading the source (Neon's audit, reviewed by Codex); nothing has
+been seen to go wrong, and nothing can at EL1, where no device below these
+roots does DMA.
+
+The hinge-side root complex receives MSIs in the controller itself: the
+DesignWare core takes every memory write to one bus address for an interrupt
+and does not pass it on. Its config space is above 4 GiB, so that address is
+one the DesignWare host code allocates. Nothing reserves it in the DMA
+address space an IOMMU gives a device below the root. Once a device there is
+translated, an allocation could land on it, and the device's write would be
+swallowed.
+
+In the driver: below a root complex that receives MSIs itself, the hold on a
+device is not lifted, even when all its functions are translated. The
+trackpad-side root uses INTx and is not affected. Lifting this needs a
+reservation of the target in every DMA domain below the root, on discovery,
+hot-add and rebind, which is not written.
+
 ## Smaller things
 
 - System sleep: the router is not kept across it on this SoC. A session is
