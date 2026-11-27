@@ -114,6 +114,9 @@ compliant card. It does not stop a hostile device.
   stopped before the laptop sleeps and started again when it wakes, so the
   devices behind a dock disappear and come back, about ten seconds after
   the wake begins.
+- A dock comes back from system sleep unauthorised, like a newly plugged
+  one: its PCIe tunnel is not restored until it is authorised again. Safe,
+  and something to settle before a tunnelled device is put to real use.
 - On the way into sleep the Thunderbolt core logs "hop deactivation failed"
   for the USB3 tunnel: the disconnect command has already taken the dock
   away. Harmless so far.

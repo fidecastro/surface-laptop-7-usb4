@@ -43,8 +43,10 @@ from it). See [docs/findings.md](docs/findings.md).
 
 What that does not include: no driver is bound to the card (it has no IOMMU
 protection here, so it is held); that it works with no parameter set has
-not yet run on hardware; throughput has not been measured; system sleep with a dock works
-on the hinge side by stopping the session and starting it again on wake; and
+not yet run on hardware (build `ca33812`); throughput has not been
+measured; system sleep with a dock works by stopping the session and
+starting it again on wake, and the dock then needs authorising again for
+PCIe; and
 the trackpad-side root complex runs on INTx with native hotplug off because
 its MSI and link-down interrupts are not known.
 
