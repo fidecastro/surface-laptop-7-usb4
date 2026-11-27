@@ -31,25 +31,26 @@ tunnel, the PCI core enumerates both Radeon functions, the HD Audio header
 reads `0x01005001`, and unplugging with the tunnel up removes everything and
 returns the port to native USB 3.
 
-USB 3 through the dock (2026-11-27, hinge side, build `7b63ba0`): with
-`thunderbolt_qcom.native_handoff=1 usb3_tunnel=1` the port's USB controller
-stays bound during the session, a USB3 tunnel activates, and an Ethernet
-adapter behind two SuperSpeed hubs carried traffic without errors. Two
-things made that work. The router's USB PIPE clock must be enabled before
-the tunnel is asked for: without it the laptop reset, twice out of twice.
-And the tunnelled link must be kept out of U1/U2: left alone it was in U2
-two seconds after enumeration and requests timed out; that run kept every
-port in the path out of U1/U2 from userspace.
+**USB 3 through the dock works on both ports (2026-11-27, build
+`1e8ad60`)**, with `thunderbolt_qcom.native_handoff=1 usb3_tunnel=1`. The
+port's USB controller stays bound during the session, a USB3 tunnel
+activates, and an Ethernet adapter behind two SuperSpeed hubs carries
+traffic without loss, also after the link has idled. A PCIe tunnel runs
+beside it, and unplugging with both up returns the port to native USB.
+Two things made that work, both now in the driver: the router's USB PIPE
+clock is enabled before a tunnel is asked for (without it the laptop
+reset), and the tunnelled link is kept out of U2 (it does not come back
+from it). See [docs/findings.md](docs/findings.md).
 
 What that does not include: no driver is bound to the card (it has no IOMMU
-protection here, so it is held); the USB 3 result is one port, opt-in, and
-its power-management part is not yet in the driver; and the trackpad-side
-root complex runs on INTx with native hotplug off because its MSI and
-link-down interrupts are not known.
+protection here, so it is held); the two parameters above are still off by
+default; throughput and system sleep with a dock have not been tested; and
+the trackpad-side root complex runs on INTx with native hotplug off because
+its MSI and link-down interrupts are not known.
 
 Milestones are tagged: `m1-pcie-enumeration` (`208107e`),
-`m2-usb-controller-handoff` (`dd74a45`), `m3-usb3-traffic` (`7b63ba0`). Each
-tag is the build that ran on the laptop for that result.
+`m2-usb-controller-handoff` (`dd74a45`), `m3-usb3-traffic` (`7b63ba0`),
+`m4-usb3-and-pcie-both-ports` (`1e8ad60`). Each tag is the build that ran on the laptop for that result.
 
 ## Building and installing
 
