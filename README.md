@@ -44,7 +44,8 @@ from it). See [docs/findings.md](docs/findings.md).
 
 What that does not include: no driver is bound to the card (it has no IOMMU
 protection here, so it is held); the two parameters above are still off by
-default; throughput and system sleep with a dock have not been tested; and
+default; throughput has not been measured; system sleep with a dock works
+on the hinge side by stopping the session and starting it again on wake; and
 the trackpad-side root complex runs on INTx with native hotplug off because
 its MSI and link-down interrupts are not known.
 

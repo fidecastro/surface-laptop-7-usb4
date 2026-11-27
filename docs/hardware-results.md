@@ -22,6 +22,7 @@ All of it is from 2026-11-27. Raw captures are kept off this repository.
 | USB3 tunnel, SuperSpeed devices enumerate | yes | yes |
 | Traffic through the USB3 tunnel, U2 kept off on the tunnelled link | yes | yes |
 | PCIe and USB3 tunnels together, and unplug with both up | yes | yes |
+| System sleep with a dock attached: session rebuilt on wake | yes | not run |
 | A driver bound to the graphics card | not attempted | not attempted |
 
 ## Runs
@@ -48,6 +49,8 @@ All of it is from 2026-11-27. Raw captures are kept off this repository.
 | 18 | `1e8ad60` | hinge | no parameter for U2: the rule is an xHCI quirk set for this controller | Rule applies by itself: U1 and U2 off on the tunnelled link only. Traffic after 30 s idle, no loss, no errors |
 | 19 | `1e8ad60` | hinge | same attachment, `allow_uncontained=1`, dock authorised | PCIe tunnel alongside the USB3 tunnel: both Radeon functions enumerated and held, header `0x01005001`, USB 3 traffic continues without loss. Unplug with both tunnels up clean, about 1 s |
 | 20 | `1e8ad60` | trackpad | as 18, then as 19 | First USB3 tunnel on this port. Same results as the hinge side in both parts. Unplug with both tunnels up clean |
+| 21 | `1e8ad60` | none | suspend to RAM and wake with no dock | Sleeps and wakes; the driver has nothing to do |
+| 22 | `1e8ad60` | hinge | suspend and wake with the dock attached and USB 3 traffic up, cable untouched | The session is stopped before sleep (tunnel deactivated, controller handed back, clock vote dropped) and started again on wake: router up 6 s after the wake begins, SuperSpeed devices back 4 s later. Traffic then passes without loss. Unplug afterwards clean |
 
 ## Measurements worth keeping
 

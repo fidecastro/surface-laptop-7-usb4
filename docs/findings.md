@@ -110,6 +110,14 @@ compliant card. It does not stop a hostile device.
 
 ## Smaller things
 
+- System sleep: the router is not kept across it on this SoC. A session is
+  stopped before the laptop sleeps and started again when it wakes, so the
+  devices behind a dock disappear and come back, about ten seconds after
+  the wake begins.
+- On the way into sleep the Thunderbolt core logs "hop deactivation failed"
+  for the USB3 tunnel: the disconnect command has already taken the dock
+  away. Harmless so far.
+
 - The tunnelled root does not train on its first attempt; the glue retries
   and it does.
 - Lane bonding sometimes drops the link once before two lanes hold.
