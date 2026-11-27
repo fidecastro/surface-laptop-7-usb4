@@ -31,11 +31,11 @@ Assisted-by: Claude Fable 5.2
 ---
  drivers/thunderbolt/path.c           |   6 +
  drivers/thunderbolt/qcom-usb4-host.c | 393 +++++++++++++++++++++++----
- drivers/thunderbolt/tb.c             |  29 +-
- drivers/thunderbolt/tb.h             |   7 +
- drivers/thunderbolt/tunnel.c         |   8 +
+ drivers/thunderbolt/tb.c             |  36 ++-
+ drivers/thunderbolt/tb.h             |   8 +
+ drivers/thunderbolt/tunnel.c         |  20 +-
  include/linux/thunderbolt.h          |   9 +
- 6 files changed, 396 insertions(+), 56 deletions(-)
+ 6 files changed, 414 insertions(+), 58 deletions(-)
 
 diff --git a/drivers/thunderbolt/path.c b/drivers/thunderbolt/path.c
 index b2c322e76..79b775c54 100644
@@ -749,10 +749,10 @@ index a9ecf8438..89120b9c3 100644
 +MODULE_DESCRIPTION("Qualcomm Glymur and X1E80100 USB4 host router");
  MODULE_LICENSE("GPL");
 diff --git a/drivers/thunderbolt/tb.c b/drivers/thunderbolt/tb.c
-index a23bba671..30761b165 100644
+index a23bba671..5432cb9a9 100644
 --- a/drivers/thunderbolt/tb.c
 +++ b/drivers/thunderbolt/tb.c
-@@ -56,6 +56,21 @@ MODULE_PARM_DESC(asym_threshold,
+@@ -56,6 +56,28 @@ MODULE_PARM_DESC(asym_threshold,
  
  static unsigned int dp_teardown_delay = TB_DP_TEARDOWN_DELAY;
  module_param(dp_teardown_delay, uint, 0644);
@@ -761,6 +761,13 @@ index a23bba671..30761b165 100644
 +module_param(bringup_trace_ms, uint, 0644);
 +MODULE_PARM_DESC(bringup_trace_ms,
 +		 "Log each tunnel activation step and wait this many ms before it (bring-up aid; default 0: off)");
++
++/* A mark with no wait, for the two sides of one call. */
++void tb_bringup_mark(const char *what, int a, int b)
++{
++	if (READ_ONCE(bringup_trace_ms))
++		pr_info("thunderbolt trace: %s %d %d\n", what, a, b);
++}
 +
 +void tb_bringup_trace(const char *what, int a, int b)
 +{
@@ -774,7 +781,7 @@ index a23bba671..30761b165 100644
  MODULE_PARM_DESC(dp_teardown_delay,
  		"delay (ms) between DP tunnel teardowns on routers that need it (default: "
  		__MODULE_STRING(TB_DP_TEARDOWN_DELAY) ")");
-@@ -945,7 +960,7 @@ static int tb_tunnel_usb3(struct tb *tb, struct tb_switch *sw)
+@@ -945,7 +967,7 @@ static int tb_tunnel_usb3(struct tb *tb, struct tb_switch *sw)
  	struct tb_cm *tcm = tb_priv(tb);
  	struct tb_tunnel *tunnel;
  
@@ -783,7 +790,7 @@ index a23bba671..30761b165 100644
  		tb_dbg(tb, "USB3 tunneling disabled, not creating tunnel\n");
  		return 0;
  	}
-@@ -1044,7 +1059,7 @@ static int tb_create_usb3_tunnels(struct tb_switch *sw)
+@@ -1044,7 +1066,7 @@ static int tb_create_usb3_tunnels(struct tb_switch *sw)
  	struct tb_port *port;
  	int ret;
  
@@ -792,7 +799,7 @@ index a23bba671..30761b165 100644
  		return 0;
  
  	if (tb_route(sw)) {
-@@ -3133,7 +3148,8 @@ static void tb_stop(struct tb *tb)
+@@ -3133,7 +3155,8 @@ static void tb_stop(struct tb *tb)
  		 * Other protocol tunnels can be left intact.
  		 */
  		if (tb_tunnel_is_dma(tunnel) ||
@@ -802,7 +809,7 @@ index a23bba671..30761b165 100644
  			tb_tunnel_deactivate(tunnel);
  		tb_tunnel_put(tunnel);
  	}
-@@ -3198,6 +3214,13 @@ static int tb_start(struct tb *tb, bool reset)
+@@ -3198,6 +3221,13 @@ static int tb_start(struct tb *tb, bool reset)
  	bool discover = true;
  	int ret;
  
@@ -817,10 +824,10 @@ index a23bba671..30761b165 100644
  	if (IS_ERR(tb->root_switch))
  		return dev_err_probe(tb->nhi->dev, PTR_ERR(tb->root_switch),
 diff --git a/drivers/thunderbolt/tb.h b/drivers/thunderbolt/tb.h
-index e3f071e5a..4da344ce8 100644
+index e3f071e5a..18ce6601d 100644
 --- a/drivers/thunderbolt/tb.h
 +++ b/drivers/thunderbolt/tb.h
-@@ -721,6 +721,13 @@ static inline int tb_port_read(struct tb_port *port, void *buffer,
+@@ -721,6 +721,14 @@ static inline int tb_port_read(struct tb_port *port, void *buffer,
  			   length);
  }
  
@@ -830,30 +837,43 @@ index e3f071e5a..4da344ce8 100644
 + * log on disk before an operation that resets the machine.
 + */
 +void tb_bringup_trace(const char *what, int a, int b);
++void tb_bringup_mark(const char *what, int a, int b);
 +
  static inline int tb_port_write(struct tb_port *port, const void *buffer,
  				enum tb_cfg_space space, u32 offset, u32 length)
  {
 diff --git a/drivers/thunderbolt/tunnel.c b/drivers/thunderbolt/tunnel.c
-index b1794c557..be9d723e7 100644
+index b1794c557..1dc4f77f8 100644
 --- a/drivers/thunderbolt/tunnel.c
 +++ b/drivers/thunderbolt/tunnel.c
-@@ -2110,10 +2110,14 @@ static int tb_usb3_activate(struct tb_tunnel *tunnel, bool activate)
+@@ -2110,12 +2110,24 @@ static int tb_usb3_activate(struct tb_tunnel *tunnel, bool activate)
  {
  	int res;
  
 +	tb_bringup_trace("USB3 adapter enable/disable, source port", tunnel->src_port->port,
 +			 activate);
  	res = tb_usb3_port_enable(tunnel->src_port, activate);
++	tb_bringup_mark("USB3 source adapter write returned, port / result",
++			tunnel->src_port->port, res);
  	if (res)
  		return res;
  
+-	if (tb_port_is_usb3_up(tunnel->dst_port))
+-		return tb_usb3_port_enable(tunnel->dst_port, activate);
 +	tb_bringup_trace("USB3 source adapter done; next the far end, port",
 +			 tunnel->dst_port->port, activate);
- 	if (tb_port_is_usb3_up(tunnel->dst_port))
- 		return tb_usb3_port_enable(tunnel->dst_port, activate);
++	if (tb_port_is_usb3_up(tunnel->dst_port)) {
++		tb_bringup_mark("USB3 far-end adapter write, calling, port / enable",
++				tunnel->dst_port->port, activate);
++		res = tb_usb3_port_enable(tunnel->dst_port, activate);
++		tb_bringup_mark("USB3 far-end adapter write returned, port / result",
++				tunnel->dst_port->port, res);
++		return res;
++	}
  
-@@ -2478,18 +2482,22 @@ int tb_tunnel_activate(struct tb_tunnel *tunnel)
+ 	return 0;
+ }
+@@ -2478,18 +2490,22 @@ int tb_tunnel_activate(struct tb_tunnel *tunnel)
  	tunnel->state = TB_TUNNEL_ACTIVATING;
  
  	if (tunnel->pre_activate) {
