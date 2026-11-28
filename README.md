@@ -44,7 +44,18 @@ is enabled before a tunnel is asked for (without it the laptop reset), and
 the tunnelled link is kept out of U2 (it does not come back from it). See
 [docs/findings.md](docs/findings.md).
 
-What that does not include: no driver is bound to the card (it has no IOMMU
+**Alpha: a graphics card you trust can be given its driver.** The stock
+`amdgpu` driver rendered on a Radeon Pro WX 2100 in the dock on the
+hinge-side port (2026-11-27, bench run on build `c31dd26`, the hold lifted
+by hand). The build after it adds a supported way to do that:
+`sudo scripts/sl7-egpu attach` binds the graphics function alone, and
+`sudo scripts/sl7-egpu detach` unbinds it and releases the dock; see
+[tests/egpu.md](tests/egpu.md). There is no IOMMU on this path, so a trusted
+function can read and write all memory. That build has not run on the laptop
+yet; it also carries an untested fix for a completion timeout logged when a
+dock is deauthorised, and Nouveau as a module.
+
+What the milestone builds do not include: no driver is bound to the card (it has no IOMMU
 protection here, so it is held, and PCIe enumeration needs
 `pcie_qcom_usb4.allow_uncontained=1`); throughput has not been measured;
 DisplayPort through the dock is untested; and the trackpad-side root complex

@@ -61,6 +61,10 @@ done
 for patch in "$here"/../patches/*.patch; do
   patch -d "$src" -p1 -f --fuzz=0 --no-backup-if-mismatch -i "$patch"
 done
+# Nouveau as a module, for an NVIDIA card in a dock. The stock configuration
+# leaves it out; the recipe's prepare step has already written .config.
+(cd "$src" && scripts/config -m DRM_NOUVEAU && make -s olddefconfig)
+grep -q '^CONFIG_DRM_NOUVEAU=m$' "$src/.config"
 makepkg -e --nodeps
 
 cp -v "$name"-*.pkg.tar.* "$work/out/"
