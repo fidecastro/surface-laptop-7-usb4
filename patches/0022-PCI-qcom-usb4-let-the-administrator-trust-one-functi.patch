@@ -27,13 +27,13 @@ and marks the devices as gone before the link is cut.
 
 Assisted-by: Claude Fable 5.2
 ---
- drivers/pci/controller/dwc/pcie-qcom-usb4.c | 303 +++++++++++++++++++-
+ drivers/pci/controller/dwc/pcie-qcom-usb4.c | 318 +++++++++++++++++++-
  include/linux/pcie-qcom-usb4.h              |  19 ++
- 2 files changed, 309 insertions(+), 13 deletions(-)
+ 2 files changed, 324 insertions(+), 13 deletions(-)
  create mode 100644 include/linux/pcie-qcom-usb4.h
 
 diff --git a/drivers/pci/controller/dwc/pcie-qcom-usb4.c b/drivers/pci/controller/dwc/pcie-qcom-usb4.c
-index a45f997b0..2a8e6b6b2 100644
+index a45f997b0..94dc4e2e2 100644
 --- a/drivers/pci/controller/dwc/pcie-qcom-usb4.c
 +++ b/drivers/pci/controller/dwc/pcie-qcom-usb4.c
 @@ -18,12 +18,13 @@
@@ -112,7 +112,7 @@ index a45f997b0..2a8e6b6b2 100644
  	 */
 -	writel(PARF_INT_ALL_LINK_DOWN, pcie->parf + PARF_INT_ALL_MASK);
 +	val = PARF_INT_ALL_LINK_DOWN;
-+	if (pcie->msi_target_in_dma_space)
++	if (pci->pp.use_imsi_rx)
 +		val |= PARF_INT_ALL_MSI_DEV_0_7;
 +	writel(val, pcie->parf + PARF_INT_ALL_MASK);
  	if (!pcie->cfg->x1e80100)
@@ -185,7 +185,7 @@ index a45f997b0..2a8e6b6b2 100644
   */
  enum qcom_usb4_pcie_hold_mode {
  	QCOM_USB4_PCIE_NOT_OURS,
-@@ -1147,4 +1174,254 @@ static void qcom_usb4_pcie_release(struct pci_dev *dev)
+@@ -1147,4 +1174,269 @@ static void qcom_usb4_pcie_release(struct pci_dev *dev)
  }
  DECLARE_PCI_FIXUP_FINAL(PCI_ANY_ID, PCI_ANY_ID, qcom_usb4_pcie_release);
  
@@ -211,6 +211,7 @@ index a45f997b0..2a8e6b6b2 100644
 +struct qcom_usb4_pcie_trusted {
 +	struct list_head node;
 +	struct pci_dev *dev;
++	bool no_msi;
 +};
 +
 +static void qcom_usb4_pcie_forget_trusted(struct qcom_usb4_pcie *pcie)
@@ -246,8 +247,9 @@ index a45f997b0..2a8e6b6b2 100644
 +{
 +	unsigned int domain, bus, slot, fn;
 +	struct pci_dev *dev;
++	char rest;
 +
-+	if (sscanf(buf, "%x:%x:%x.%x", &domain, &bus, &slot, &fn) != 4 ||
++	if (sscanf(buf, "%x:%x:%x.%x %c", &domain, &bus, &slot, &fn, &rest) != 4 ||
 +	    bus > 0xff || slot > 0x1f || fn > 7)
 +		return ERR_PTR(-EINVAL);
 +	dev = pci_get_domain_bus_and_slot(domain, bus, PCI_DEVFN(slot, fn));
@@ -271,6 +273,7 @@ index a45f997b0..2a8e6b6b2 100644
 +		if (cmd != 0xffff && (cmd & PCI_COMMAND_MASTER))
 +			pci_write_config_word(dev, PCI_COMMAND,
 +					      cmd & ~PCI_COMMAND_MASTER);
++		dev->is_busmaster = 0;
 +	}
 +	return device_set_driver_override(&dev->dev, "none-without-iommu");
 +}
@@ -299,6 +302,7 @@ index a45f997b0..2a8e6b6b2 100644
 +			goto out_put;
 +		}
 +		t->dev = pci_dev_get(dev);
++		t->no_msi = dev->no_msi;
 +		list_add_tail(&t->node, &pcie->trusted);
 +	}
 +	if (!READ_ONCE(trusted_msi))
@@ -312,6 +316,7 @@ index a45f997b0..2a8e6b6b2 100644
 +	}
 +	if (ret) {
 +		pci_warn(dev, "no driver bound (%d): held again, bus mastering off\n", ret);
++		dev->no_msi = t->no_msi;
 +		if (qcom_usb4_pcie_hold_again(dev))
 +			pci_dev_set_disconnected(dev, NULL);
 +		scoped_guard(mutex, &pcie->trust_lock)
@@ -355,6 +360,7 @@ index a45f997b0..2a8e6b6b2 100644
 +	/* The override first: nothing binds between the two steps. */
 +	ret = device_set_driver_override(&dev->dev, "none-without-iommu");
 +	device_release_driver(&dev->dev);
++	dev->no_msi = t->no_msi;
 +	if (ret || qcom_usb4_pcie_hold_again(dev)) {
 +		pci_dev_set_disconnected(dev, NULL);
 +		pci_err(dev, "no driver override: configuration access blocked instead\n");
@@ -426,6 +432,7 @@ index a45f997b0..2a8e6b6b2 100644
 +void qcom_usb4_pcie_tunnel_stopping(struct device *dev)
 +{
 +	struct qcom_usb4_pcie *pcie;
++	struct pci_dev *port;
 +
 +	guard(device)(dev);
 +	if (dev->driver != &qcom_usb4_pcie_driver.driver)
@@ -433,7 +440,15 @@ index a45f997b0..2a8e6b6b2 100644
 +	pcie = dev_get_drvdata(dev);
 +	if (!pcie->powered || !pcie->pci.pp.bridge->bus)
 +		return;
-+	pci_walk_bus(pcie->pci.pp.bridge->bus, pci_dev_set_disconnected, NULL);
++	/*
++	 * Only what is behind the tunnel is gone. The root port is local and
++	 * its services still run: marked as gone, its own registers would
++	 * read as all ones to them.
++	 */
++	port = pci_get_slot(pcie->pci.pp.bridge->bus, 0);
++	if (port && port->subordinate)
++		pci_walk_bus(port->subordinate, pci_dev_set_disconnected, NULL);
++	pci_dev_put(port);
 +	qcom_usb4_pcie_block_slave(pcie, true);
 +	dev_dbg(dev, "tunnel stopping, address space blocked\n");
 +}

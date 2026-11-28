@@ -52,6 +52,8 @@ your work first, and never unplug the dock while a function is trusted.
   installed: the write fails, the function is held again.
 - **MSI.** Set `trusted_msi` to `Y` before step 3. Untested; the audio
   function timed out with MSI before the interrupt mask was corrected.
-- **Sleep.** Detach before sleep. After wake the dock is unauthorised and
-  nothing is trusted.
+- **Sleep.** Detach before sleep: closing the lid while a GPU is still
+  trusted tears down the tunnelled root complex during `PM_SUSPEND_PREPARE`,
+  which hot-unplugs the GPU under a running desktop session. After wake the
+  dock is unauthorised and nothing is trusted.
 - **Trackpad-side port.** Not yet run with a driver bound.
