@@ -56,6 +56,8 @@ All of it is from 2026-11-27. Raw captures are kept off this repository.
 | 23 | `1e8ad60` | trackpad | suspend and wake with the dock attached and both tunnels up (USB3 traffic, PCIe authorised) | Both tunnels and the root complex are taken down before sleep. On wake the session starts again and USB 3 returns with traffic. The dock returns **unauthorised**: no PCIe until it is authorised again, after which both Radeon functions are enumerated and held as before. Unplug afterwards clean |
 | 24 | `c31dd26` | hinge | **no parameter set**; then `allow_uncontained=1` and the dock authorised; then suspend and wake with both tunnels up | USB 3 works on a plain plug: controller bound, clock voted, tunnel up, traffic without loss after idle. PCIe beside it: both functions enumerated and held. Sleep and wake: USB 3 returns by itself, PCIe after authorising again. Unplug clean |
 | 25 | `c31dd26` | trackpad | as 24 | The same in every part |
+| 26 | `c31dd26`, `87e2891` | hinge | reboot with the dock attached and the USB3 tunnel up | **Kernel panic** in the device shutdown: the driver core had already shut the port's USB controller down, and the router's shutdown unbound it, running `dwc3_qcom_remove()` again on cleared driver data in PID 1. Seen three times; no panic with no dock attached |
+| 27 | `e2ea3c8` | hinge | as 26 | Reboots cleanly: at system shutdown the router leaves the controller to the driver core |
 
 ## Measurements worth keeping
 
