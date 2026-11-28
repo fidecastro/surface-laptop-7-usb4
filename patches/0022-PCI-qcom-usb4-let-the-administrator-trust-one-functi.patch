@@ -27,13 +27,13 @@ and marks the devices as gone before the link is cut.
 
 Assisted-by: Claude Fable 5.2
 ---
- drivers/pci/controller/dwc/pcie-qcom-usb4.c | 318 +++++++++++++++++++-
+ drivers/pci/controller/dwc/pcie-qcom-usb4.c | 335 +++++++++++++++++++-
  include/linux/pcie-qcom-usb4.h              |  19 ++
- 2 files changed, 324 insertions(+), 13 deletions(-)
+ 2 files changed, 341 insertions(+), 13 deletions(-)
  create mode 100644 include/linux/pcie-qcom-usb4.h
 
 diff --git a/drivers/pci/controller/dwc/pcie-qcom-usb4.c b/drivers/pci/controller/dwc/pcie-qcom-usb4.c
-index a45f997b0..94dc4e2e2 100644
+index a45f997b0..13e1ea6d8 100644
 --- a/drivers/pci/controller/dwc/pcie-qcom-usb4.c
 +++ b/drivers/pci/controller/dwc/pcie-qcom-usb4.c
 @@ -18,12 +18,13 @@
@@ -185,7 +185,7 @@ index a45f997b0..94dc4e2e2 100644
   */
  enum qcom_usb4_pcie_hold_mode {
  	QCOM_USB4_PCIE_NOT_OURS,
-@@ -1147,4 +1174,269 @@ static void qcom_usb4_pcie_release(struct pci_dev *dev)
+@@ -1147,4 +1174,286 @@ static void qcom_usb4_pcie_release(struct pci_dev *dev)
  }
  DECLARE_PCI_FIXUP_FINAL(PCI_ANY_ID, PCI_ANY_ID, qcom_usb4_pcie_release);
  
@@ -226,16 +226,26 @@ index a45f997b0..94dc4e2e2 100644
 +	}
 +}
 +
-+/* Called with @trust_lock held. */
++/*
++ * Finds @dev among the trusted functions, and forgets those that were
++ * removed since, by a hot-unplug below the dock. Called with @trust_lock
++ * held.
++ */
 +static struct qcom_usb4_pcie_trusted *
 +qcom_usb4_pcie_find_trusted(struct qcom_usb4_pcie *pcie, struct pci_dev *dev)
 +{
-+	struct qcom_usb4_pcie_trusted *t;
++	struct qcom_usb4_pcie_trusted *t, *tmp, *found = NULL;
 +
-+	list_for_each_entry(t, &pcie->trusted, node)
-+		if (t->dev == dev)
-+			return t;
-+	return NULL;
++	list_for_each_entry_safe(t, tmp, &pcie->trusted, node) {
++		if (t->dev == dev) {
++			found = t;
++		} else if (!pci_dev_is_added(t->dev)) {
++			list_del(&t->node);
++			pci_dev_put(t->dev);
++			kfree(t);
++		}
++	}
++	return found;
 +}
 +
 +/*
@@ -316,6 +326,13 @@ index a45f997b0..94dc4e2e2 100644
 +	}
 +	if (ret) {
 +		pci_warn(dev, "no driver bound (%d): held again, bus mastering off\n", ret);
++		/*
++		 * The override first, then an unbind: a driver that registered
++		 * meanwhile, or a deferred probe, may have bound after all.
++		 */
++		if (device_set_driver_override(&dev->dev, "none-without-iommu"))
++			pci_dev_set_disconnected(dev, NULL);
++		device_release_driver(&dev->dev);
 +		dev->no_msi = t->no_msi;
 +		if (qcom_usb4_pcie_hold_again(dev))
 +			pci_dev_set_disconnected(dev, NULL);

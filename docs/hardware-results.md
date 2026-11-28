@@ -24,7 +24,8 @@ All of it is from 2026-11-27. Raw captures are kept off this repository.
 | PCIe and USB3 tunnels together, and unplug with both up | yes | yes |
 | System sleep with a dock attached: session rebuilt on wake | yes (USB3 and PCIe) | yes (USB3 and PCIe) |
 | All of the USB part with no parameter set | yes | yes |
-| A driver bound to the graphics card | not attempted | not attempted |
+| A driver bound to the graphics card (no IOMMU; the card trusted by hand) | yes: `amdgpu` rendered offscreen on INTx, build `c31dd26`, a bench run outside the numbered runs below | not attempted |
+| The same through the `trust` attribute and `scripts/sl7-egpu` (alpha) | not run yet | not run yet |
 
 ## Runs
 
