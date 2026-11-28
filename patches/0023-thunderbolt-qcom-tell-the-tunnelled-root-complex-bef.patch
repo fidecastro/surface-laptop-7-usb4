@@ -45,10 +45,10 @@ index d083d0487..4c08b105c 100644
  	void (*ring_interrupt_mask)(struct tb_nhi *nhi, unsigned int cause,
  				    bool mask);
 diff --git a/drivers/thunderbolt/qcom-usb4-host.c b/drivers/thunderbolt/qcom-usb4-host.c
-index 56b1621ed..1fb9241c7 100644
+index 9f6a75f92..62774fc55 100644
 --- a/drivers/thunderbolt/qcom-usb4-host.c
 +++ b/drivers/thunderbolt/qcom-usb4-host.c
-@@ -1301,6 +1301,11 @@ static void qcom_usb4_host_pcie_tunnel_put(struct tb_nhi *nhi)
+@@ -1315,6 +1315,11 @@ static void qcom_usb4_host_pcie_tunnel_put(struct tb_nhi *nhi)
  	qcom_usb4_pcie_tunnel_put(&qcom_usb4_host_from_nhi(nhi)->pcie);
  }
  
@@ -60,7 +60,7 @@ index 56b1621ed..1fb9241c7 100644
  static const struct tb_nhi_ops qcom_usb4_host_nhi_ops = {
  	.init_interrupts = qcom_usb4_nhi_init_interrupts,
  	.request_ring_irq = qcom_usb4_nhi_request_ring_irq,
-@@ -1312,6 +1317,7 @@ static const struct tb_nhi_ops qcom_usb4_host_nhi_ops = {
+@@ -1326,6 +1331,7 @@ static const struct tb_nhi_ops qcom_usb4_host_nhi_ops = {
  	.is_present = qcom_usb4_host_nhi_present,
  	.pcie_tunnel_get = qcom_usb4_host_pcie_tunnel_get,
  	.pcie_tunnel_put = qcom_usb4_host_pcie_tunnel_put,
