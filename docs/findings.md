@@ -158,3 +158,39 @@ hot-add and rebind, which is not written.
   in an emulated ARM64 guest with modelled hardware. That found four
   defects in the stop and retry paths that never reached the laptop.
 - Each hardware comparison changed one thing.
+
+## 7. A dock is lost and found again right after it arrives: the retimer scan
+
+A device router that has just been found was often lost 0.19 s later and
+found again half a second after that, once, twice or three times before it
+stayed. It happened on both ports, on about four fresh plugs in ten, with
+nothing authorised; tunnels created in between failed.
+
+A trace of the control channel showed the Thunderbolt core's retimer scan in
+progress every time. About 0.11 s after the scan starts on the host's lane
+adapter, the host router completes the sideband operation in flight with an
+error that is not "no response", stops answering for the on-board retimer
+that answered a moment before, and 50 ms later reports both lane adapters
+unplugged.
+
+Counted on one boot of a diagnostic kernel with a run-time switch, one dock
+(AOOSTAR AG03), fresh plugs by hand:
+
+| Retimer scan | Fresh plugs | Dropped |
+|---|---|---|
+| As in the core | 6 | 2 |
+| Addressing retimer index 1 only | 9 | 4 |
+| Not run on the host router | 10 | 0 |
+| Not run, with a wait of the same length in its place | 11 | 0 |
+
+So it is the sideband traffic of the scan on the host router's port, not the
+time the scan takes and not the operation sent to an absent retimer index.
+Patch 0025 adds a router quirk that skips the scan and sets it for this host
+router (`05c6:0938`). Nothing is lost: the on-board retimers are PS8830s run
+by their own Type-C driver, and the scan only reports their NVM format as
+unknown. Device routers are still scanned.
+
+Not established: which sideband operation is the trigger, and whether the
+host router, the on-board retimer or the dock's own retimer (also a PS8830)
+is the part that reacts. One dock.
+
