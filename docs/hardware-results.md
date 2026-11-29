@@ -25,7 +25,7 @@ All of it is from 2026-11-27. Raw captures are kept off this repository.
 | System sleep with a dock attached: session rebuilt on wake | yes (USB3 and PCIe) | yes (USB3 and PCIe) |
 | All of the USB part with no parameter set | yes | yes |
 | A driver bound to the graphics card (no IOMMU; the card trusted by hand) | yes: `amdgpu` rendered offscreen on INTx, build `c31dd26`, a bench run outside the numbered runs below | not attempted |
-| A card given its driver through the `trust` attribute and the sl7-egpu helper (alpha) | Tesla P4 with NVIDIA's driver: bound, MSI (run 28). Radeon through the helper: not run yet | Tesla P4 with NVIDIA's driver: bound, checked CUDA transfer, legacy interrupt (run 29) |
+| A card given its driver through the `trust` attribute and the sl7-egpu helper (alpha) | Tesla P4 with NVIDIA's driver: bound, MSI (run 28). Radeon with `amdgpu`: verified render, MSI (run 30) | Tesla P4 with NVIDIA's driver: bound, checked CUDA transfer, legacy interrupt (run 29) |
 
 ## Runs
 
@@ -60,6 +60,7 @@ All of it is from 2026-11-27. Raw captures are kept off this repository.
 | 27 | `e2ea3c8` | hinge | as 26 | Reboots cleanly: at system shutdown the router leaves the controller to the driver core |
 | 28 | `a0fa78f` | hinge | Tesla P4, NVIDIA 580.196.11; `trust` written as `<function> nvidia reserve` by the sl7-egpu helper, then a fresh `nvidia` loaded; MSI | The reserved function is bound by `nvidia` as it registers and gets its MSI, twice. Both runs stopped by the bench error gate before CUDA (root corrected errors +18 and +16 after first open) |
 | 29 | `a0fa78f` | trackpad | as 28 with `trusted_msi=N` (legacy INTx; no MSI on this root) | Bound. First run stopped at CUDA context creation on one replay timeout; after an enclosure power cycle, a checked CUDA transfer passed (4,096 of 4,096 words), link at 8 GT/s x4 during compute. `detach` refused twice while in use, then restored the hold; dock deauthorised, both tunnels down, native USB back. Link drops to 2.5 GT/s at last close, as on the hinge side |
+| 30 | `a0fa78f` | hinge | Radeon Pro WX 2100, `amdgpu` with PCIe DPM off (`ppfeaturemask=0xfff7bffb`), trusted through sl7-egpu v0.1.0 with `--msi` | Offscreen render verified, 64 of 64 pixels; 45 MSIs; link at 8 GT/s x4 before the draw and for 4 s after close, no AER counts on the path. Audio function stayed held. `detach` refused while the render node was open, then restored the hold; dock deauthorised, native USB back |
 
 ## Measurements worth keeping
 

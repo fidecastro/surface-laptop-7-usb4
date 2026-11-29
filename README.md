@@ -51,7 +51,7 @@ in `trust`. The supported way to do that is the
 [sl7-egpu](https://github.com/fidecastro/sl7-egpu) helper, which attaches one
 function and puts it back before the dock is unplugged. Run so far, one dock
 (AOOSTAR AG03): the stock `amdgpu` driver rendering on a Radeon Pro WX 2100 on
-the hinge-side port, and NVIDIA's proprietary driver on a Tesla P4 bound on
+the hinge-side port (by hand and through the helper), and NVIDIA's proprietary driver on a Tesla P4 bound on
 both ports, with checked CUDA work on each (hinge: bench runner; trackpad:
 the helper, legacy interrupt). See
 [docs/hardware-results.md](docs/hardware-results.md) and
