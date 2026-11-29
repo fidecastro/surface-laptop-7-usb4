@@ -190,6 +190,11 @@ router (`05c6:0938`). Nothing is lost: the on-board retimers are PS8830s run
 by their own Type-C driver, and the scan only reports their NVM format as
 unknown. Device routers are still scanned.
 
+Confirmed on a kernel built with the patch: 20 fresh plugs over both ports,
+none dropped, the host router's ports not scanned and the dock's retimer
+still found. Without the 1.5 s the scan took, USB 3 through the dock is up
+0.96 s after the dock is found instead of 2.45 s.
+
 Not established: which sideband operation is the trigger, and whether the
 host router, the on-board retimer or the dock's own retimer (also a PS8830)
 is the part that reacts. One dock.
