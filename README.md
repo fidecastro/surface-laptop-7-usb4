@@ -116,4 +116,10 @@ and bus mastering stays off on tunnelled endpoints unless explicitly enabled.
   lifecycle code: OpenAI Codex. Driver integration and the hardware runs
   recorded here: Claude Fable 5.2.
 
-Kernel patches are licensed GPL-2.0-only, like the code they modify.
+## Licence
+
+- `patches/`: GPL-2.0-only, like the kernel code they modify
+  ([LICENSES/GPL-2.0-only.txt](LICENSES/GPL-2.0-only.txt)). Patches taken from
+  the work credited above remain their authors'.
+- Everything else (`scripts/`, `tests/`, `docs/`, this file): MIT
+  ([LICENSES/MIT.txt](LICENSES/MIT.txt)).
