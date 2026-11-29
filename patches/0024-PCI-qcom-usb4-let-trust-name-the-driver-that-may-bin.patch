@@ -19,22 +19,30 @@ and must list the function in its own ID table, or the write fails with
 -ENOENT or -ENXIO and the function is held as before. IDs added at run
 time are not considered.
 
+Some drivers do not stay loaded unless they find a device while they
+register: NVIDIA's leaves with -ENODEV when its probe was not called. For
+those, "<function> <driver> reserve" accepts a driver that is not
+registered yet. The function is then trusted and reserved with no driver
+bound, bus mastering still off, and the driver of that name binds as it
+registers. Its ID table cannot be checked at that point; a driver that
+is already registered is checked as above.
+
 The function-only form is unchanged. A new read-only attribute,
-trust_forms, lists the forms accepted, so a tool can tell whether the
-running kernel takes a driver name.
+trust_forms, lists the forms accepted, so a tool can tell what the
+running kernel takes.
 
 Not run on hardware.
 
 Assisted-by: Claude Fable 5.2
 ---
- drivers/pci/controller/dwc/pcie-qcom-usb4.c | 73 ++++++++++++++++++++-
- 1 file changed, 71 insertions(+), 2 deletions(-)
+ drivers/pci/controller/dwc/pcie-qcom-usb4.c | 94 ++++++++++++++++++++-
+ 1 file changed, 90 insertions(+), 4 deletions(-)
 
 diff --git a/drivers/pci/controller/dwc/pcie-qcom-usb4.c b/drivers/pci/controller/dwc/pcie-qcom-usb4.c
-index 13e1ea6d8..1248bb353 100644
+index 13e1ea6d8..ee533ff81 100644
 --- a/drivers/pci/controller/dwc/pcie-qcom-usb4.c
 +++ b/drivers/pci/controller/dwc/pcie-qcom-usb4.c
-@@ -1192,7 +1192,17 @@ DECLARE_PCI_FIXUP_FINAL(PCI_ANY_ID, PCI_ANY_ID, qcom_usb4_pcie_release);
+@@ -1192,7 +1192,24 @@ DECLARE_PCI_FIXUP_FINAL(PCI_ANY_ID, PCI_ANY_ID, qcom_usb4_pcie_release);
   * A trusted function is kept to INTx unless the trusted_msi parameter is
   * set: a graphics card has been seen to work that way through this
   * controller, and MSIs through the controller's own receiver have not.
@@ -46,13 +54,20 @@ index 13e1ea6d8..1248bb353 100644
 + * for that driver until it is distrusted. The driver has to be registered and
 + * to list the function in its own ID table: an override by itself would let
 + * any driver bind.
++ *
++ * Some drivers do not stay loaded unless they find a device while they
++ * register. For those, "reserve" after the driver's name accepts a driver
++ * that is not registered yet: the function is left without a driver, trusted
++ * and reserved, and the driver of that name binds as it registers. Its ID
++ * table cannot be checked then, so whoever asks for this has to know the
++ * module is the right one.
   */
 +#define QCOM_USB4_PCIE_DRIVER_NAME	64
 +
  struct qcom_usb4_pcie_trusted {
  	struct list_head node;
  	struct pci_dev *dev;
-@@ -1259,6 +1269,39 @@ static struct pci_dev *qcom_usb4_pcie_named(struct qcom_usb4_pcie *pcie, const c
+@@ -1259,6 +1276,39 @@ static struct pci_dev *qcom_usb4_pcie_named(struct qcom_usb4_pcie *pcie, const c
  	return dev;
  }
  
@@ -92,19 +107,20 @@ index 13e1ea6d8..1248bb353 100644
  static int qcom_usb4_pcie_hold_again(struct pci_dev *dev)
  {
  	u16 cmd;
-@@ -1277,16 +1320,23 @@ static ssize_t trust_store(struct device *device, struct device_attribute *attr,
+@@ -1277,16 +1327,24 @@ static ssize_t trust_store(struct device *device, struct device_attribute *attr,
  			   const char *buf, size_t count)
  {
  	struct qcom_usb4_pcie *pcie = dev_get_drvdata(device);
-+	char function[16], driver[QCOM_USB4_PCIE_DRIVER_NAME] = "";
++	char function[16], driver[QCOM_USB4_PCIE_DRIVER_NAME] = "", mode[8] = "";
  	struct qcom_usb4_pcie_trusted *t;
++	bool reserved = false;
  	struct pci_dev *dev;
 +	char rest;
  	int ret;
  
-+	/* "<function>" or "<function> <driver>", nothing after. */
-+	ret = sscanf(buf, "%15s %63s %c", function, driver, &rest);
-+	if (ret != 1 && ret != 2)
++	/* "<function>", "<function> <driver>" or "<function> <driver> reserve". */
++	ret = sscanf(buf, "%15s %63s %7s %c", function, driver, mode, &rest);
++	if (ret < 1 || ret > 3 || (ret == 3 && strcmp(mode, "reserve")))
 +		return -EINVAL;
 +
  	t = kzalloc_obj(*t);
@@ -117,7 +133,7 @@ index 13e1ea6d8..1248bb353 100644
  	if (IS_ERR(dev)) {
  		ret = PTR_ERR(dev);
  		goto out_unlock;
-@@ -1302,7 +1352,17 @@ static ssize_t trust_store(struct device *device, struct device_attribute *attr,
+@@ -1302,12 +1360,31 @@ static ssize_t trust_store(struct device *device, struct device_attribute *attr,
  	}
  	if (!READ_ONCE(trusted_msi))
  		dev->no_msi = 1;
@@ -125,10 +141,14 @@ index 13e1ea6d8..1248bb353 100644
 +	ret = 0;
 +	if (driver[0]) {
 +		ret = qcom_usb4_pcie_driver_for(dev, driver);
-+		if (ret == -ENOENT)
++		if (ret == -ENOENT && mode[0]) {
++			reserved = true;
++			ret = 0;
++		} else if (ret == -ENOENT) {
 +			pci_warn(dev, "no PCI driver called %s is registered\n", driver);
-+		else if (ret)
++		} else if (ret) {
 +			pci_warn(dev, "the %s driver does not list this function\n", driver);
++		}
 +	}
 +	/* From the hold to the wanted driver's name, never through "any". */
 +	if (!ret)
@@ -136,7 +156,19 @@ index 13e1ea6d8..1248bb353 100644
  	if (!ret) {
  		pci_warn(dev, "trusted by the administrator with no IOMMU: its driver lets it read and write all of memory\n");
  		ret = device_attach(&dev->dev);
-@@ -1395,10 +1455,19 @@ static ssize_t trusted_show(struct device *device, struct device_attribute *attr
+-		/* No driver, or one whose probe failed: not left open. */
+-		ret = ret == 1 ? 0 : ret ?: -ENODEV;
++		if (!ret && reserved)
++			/* Left for the named driver to take as it registers. */
++			pci_info(dev, "reserved for the %s driver, which is not registered yet\n",
++				 driver);
++		else
++			/* No driver, or one whose probe failed: not left open. */
++			ret = ret == 1 ? 0 : ret ?: -ENODEV;
+ 	}
+ 	if (ret) {
+ 		pci_warn(dev, "no driver bound (%d): held again, bus mastering off\n", ret);
+@@ -1395,10 +1472,19 @@ static ssize_t trusted_show(struct device *device, struct device_attribute *attr
  }
  static DEVICE_ATTR_RO(trusted);
  
@@ -144,7 +176,7 @@ index 13e1ea6d8..1248bb353 100644
 +static ssize_t trust_forms_show(struct device *device, struct device_attribute *attr,
 +				char *buf)
 +{
-+	return sysfs_emit(buf, "function\nfunction driver\n");
++	return sysfs_emit(buf, "function\nfunction driver\nfunction driver reserve\n");
 +}
 +static DEVICE_ATTR_RO(trust_forms);
 +
