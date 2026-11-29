@@ -9,7 +9,7 @@ repository the package was built from.
 `a600000.usb`, tunnelled PCIe root `1c28000`, PCI segment 0000). "Trackpad
 side" is the other (router 1, `a800000.usb`, `1c20000`, segment 0001).
 
-Runs 1–25 are from 2026-11-27; runs 26–30 are from 2026-11-28 to 2026-11-29. Raw captures are kept off this repository.
+Runs 1–25 are from 2026-11-27; runs 26–32 are from 2026-11-28 to 2026-11-29. Raw captures are kept off this repository.
 
 ## Summary
 
@@ -25,7 +25,7 @@ Runs 1–25 are from 2026-11-27; runs 26–30 are from 2026-11-28 to 2026-11-29.
 | System sleep with a dock attached: session rebuilt on wake | yes (USB3 and PCIe) | yes (USB3 and PCIe) |
 | All of the USB part with no parameter set | yes | yes |
 | A driver bound to the graphics card (no IOMMU; trusted on the bench) | yes: `amdgpu` rendered offscreen (INTx & MSI, PCIe DPM off); Tesla P4 ran 6,127 verified CUDA launches over 90 s (MSI) | not attempted |
-| A card given its driver through `trust` and [`sl7-egpu`](https://github.com/fidecastro/sl7-egpu) | Radeon Pro WX 2100 (`amdgpu`, PCIe DPM off `0xfff7bffb`, MSI): verified render + busy-detach (run 30). Tesla P4 (`nvidia`, MSI): bound + MSI (run 28) | Tesla P4 (`nvidia`, legacy INTx `--no-msi`): bound, checked CUDA transfer + busy-detach (run 29) |
+| A card given its driver through `trust` and [`sl7-egpu`](https://github.com/fidecastro/sl7-egpu) | Radeon Pro WX 2100 (`amdgpu`, PCIe DPM off `0xfff7bffb`, MSI): verified render + busy-detach + idle pull/replug recovery (runs 30, 32). Tesla P4 (`nvidia`, MSI): checked CUDA transfer + busy-detach through automatic attach (run 32) | Tesla P4 (`nvidia`, legacy INTx `--no-msi`): checked CUDA transfer + busy-detach via typed `attach` (run 29); automatic legacy-IRQ bind via `msi = auto` (run 32) |
 
 ## Runs
 
