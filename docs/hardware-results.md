@@ -25,7 +25,7 @@ All of it is from 2026-11-27. Raw captures are kept off this repository.
 | System sleep with a dock attached: session rebuilt on wake | yes (USB3 and PCIe) | yes (USB3 and PCIe) |
 | All of the USB part with no parameter set | yes | yes |
 | A driver bound to the graphics card (no IOMMU; the card trusted by hand) | yes: `amdgpu` rendered offscreen on INTx, build `c31dd26`, a bench run outside the numbered runs below | not attempted |
-| The same through the `trust` attribute and `scripts/sl7-egpu` (alpha) | not run yet | not run yet |
+| A card given its driver through the `trust` attribute and the sl7-egpu helper (alpha) | Tesla P4 with NVIDIA's driver: bound, MSI (run 28). Radeon through the helper: not run yet | Tesla P4 with NVIDIA's driver: bound, checked CUDA transfer, legacy interrupt (run 29) |
 
 ## Runs
 
