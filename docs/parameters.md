@@ -30,7 +30,7 @@ it starts must be set before the dock is plugged in.
 
 They are on the root's platform device (for the hinge-side port,
 `/sys/bus/platform/drivers/qcom-pcie-usb4/1c28000.pcie/`), exist only while
-that root runs, and are what `scripts/sl7-egpu` uses.
+that root runs, and are what [sl7-egpu](https://github.com/fidecastro/sl7-egpu) uses.
 
 | Attribute | Access | Meaning |
 | --- | --- | --- |

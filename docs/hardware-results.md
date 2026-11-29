@@ -58,6 +58,8 @@ All of it is from 2026-11-27. Raw captures are kept off this repository.
 | 25 | `c31dd26` | trackpad | as 24 | The same in every part |
 | 26 | `c31dd26`, `87e2891` | hinge | reboot with the dock attached and the USB3 tunnel up | **Kernel panic** in the device shutdown: the driver core had already shut the port's USB controller down, and the router's shutdown unbound it, running `dwc3_qcom_remove()` again on cleared driver data in PID 1. Seen three times; no panic with no dock attached |
 | 27 | `e2ea3c8` | hinge | as 26 | Reboots cleanly: at system shutdown the router leaves the controller to the driver core |
+| 28 | `a0fa78f` | hinge | Tesla P4, NVIDIA 580.196.11; `trust` written as `<function> nvidia reserve` by the sl7-egpu helper, then a fresh `nvidia` loaded; MSI | The reserved function is bound by `nvidia` as it registers and gets its MSI, twice. Both runs stopped by the bench error gate before CUDA (root corrected errors +18 and +16 after first open) |
+| 29 | `a0fa78f` | trackpad | as 28 with `trusted_msi=N` (legacy INTx; no MSI on this root) | Bound. First run stopped at CUDA context creation on one replay timeout; after an enclosure power cycle, a checked CUDA transfer passed (4,096 of 4,096 words), link at 8 GT/s x4 during compute. `detach` refused twice while in use, then restored the hold; dock deauthorised, both tunnels down, native USB back. Link drops to 2.5 GT/s at last close, as on the hinge side |
 
 ## Measurements worth keeping
 

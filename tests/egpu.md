@@ -17,13 +17,13 @@ your work first, and never unplug the dock while a function is trusted.
 
 ## Default: held
 
-1. Plug the dock in. `scripts/sl7-egpu status` reports the dock as not
+1. Plug the dock in. `sl7-egpu status` reports the dock as not
    authorised and no tunnelled root.
 2. USB devices behind the dock work as in `tests/usb3-tunnel.md`.
 
 ## Attach
 
-3. `sudo scripts/sl7-egpu attach`. It authorises the dock with the admission
+3. `sudo sl7-egpu attach`. It authorises the dock with the admission
    parameter set only for that moment, waits for the graphics function,
    and writes its name to the root's `trust` attribute.
 4. Expect: the graphics function bound to its driver (`amdgpu` for the
@@ -36,7 +36,7 @@ your work first, and never unplug the dock while a function is trusted.
 
 ## Detach
 
-7. `sudo scripts/sl7-egpu detach`. If it reports the card as open by the
+7. `sudo sl7-egpu detach`. If it reports the card as open by the
    compositor, log out of the desktop and run it from a text console; do not
    unplug.
 8. Expect: "held again" for the function, then the dock deauthorised, then
@@ -50,11 +50,11 @@ your work first, and never unplug the dock while a function is trusted.
 
 - **No driver for the card.** Trust a function whose module is not
   installed: the write fails, the function is held again.
-- **MSI.** `sudo scripts/sl7-egpu attach --msi` allows MSI for that one
+- **MSI.** `sudo sl7-egpu attach --msi` allows MSI for that one
   trust and leaves `trusted_msi` as it was. On the bench, with build 26, the
   Radeon's graphics function took its interrupts by MSI through a verified
   draw. Not yet run through this tool, and not on the audio function.
-- **NVIDIA, compute only.** See `docs/egpu-nvidia.md`.
+- **NVIDIA, compute only.** See `docs/nvidia.md` in the [sl7-egpu](https://github.com/fidecastro/sl7-egpu) repository.
 - **Sleep.** Detach before sleep: closing the lid while a GPU is still
   trusted tears down the tunnelled root complex during `PM_SUSPEND_PREPARE`,
   which hot-unplugs the GPU under a running desktop session. After wake the
@@ -63,7 +63,7 @@ your work first, and never unplug the dock while a function is trusted.
 
 ## Without hardware
 
-`tests/sl7-egpu-fixtures` runs the tool against a simulated sysfs and a
+`tests/fixtures` in the sl7-egpu repository runs the tool against a simulated sysfs and a
 stand-in for the kernel: the Radeon path, the NVIDIA path, a driver that is
 missing, a competing driver, a compute client with no DRM node, and the
 rollback of a failed attach. It needs neither root nor a dock.

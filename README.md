@@ -44,18 +44,18 @@ is enabled before a tunnel is asked for (without it the laptop reset), and
 the tunnelled link is kept out of U2 (it does not come back from it). See
 [docs/findings.md](docs/findings.md).
 
-**Alpha: a graphics card you trust can be given its driver.** The stock
-`amdgpu` driver rendered on a Radeon Pro WX 2100 in the dock on the
-hinge-side port (2026-11-27, bench run on build `c31dd26`, the hold lifted
-by hand). The build after it adds a supported way to do that:
-`sudo scripts/sl7-egpu attach` binds the graphics function alone, and
-`sudo scripts/sl7-egpu detach` unbinds it and releases the dock; see
-[tests/egpu.md](tests/egpu.md). `attach --driver nvidia` does the same for an
-NVIDIA card used for compute with NVIDIA's own driver; see
-[docs/egpu-nvidia.md](docs/egpu-nvidia.md). There is no IOMMU on this path, so a trusted
-function can read and write all memory. That build has not run on the laptop
-yet; it also carries an untested fix for a completion timeout logged when a
-dock is deauthorised, and Nouveau as a module.
+**Alpha: a graphics card you trust can be given its driver.** There is no
+IOMMU on this path, so a trusted function can read and write all memory; the
+driver holds every function behind a dock until the administrator names one
+in `trust`. The supported way to do that is the
+[sl7-egpu](https://github.com/fidecastro/sl7-egpu) helper, which attaches one
+function and puts it back before the dock is unplugged. Run so far, one dock
+(AOOSTAR AG03): the stock `amdgpu` driver rendering on a Radeon Pro WX 2100 on
+the hinge-side port, and NVIDIA's proprietary driver on a Tesla P4 bound on
+both ports, with checked CUDA work on each (hinge: bench runner; trackpad:
+the helper, legacy interrupt). See
+[docs/hardware-results.md](docs/hardware-results.md) and
+[tests/egpu.md](tests/egpu.md).
 
 What the milestone builds do not include: no driver is bound to the card (it has no IOMMU
 protection here, so it is held, and PCIe enumeration needs
