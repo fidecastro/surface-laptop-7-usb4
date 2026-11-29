@@ -51,15 +51,18 @@ your work first, and never unplug the dock while a function is trusted.
 - **No driver for the card.** Trust a function whose module is not
   installed: the write fails, the function is held again.
 - **MSI.** `sudo sl7-egpu attach --msi` allows MSI for that one
-  trust and leaves `trusted_msi` as it was. On the bench, with build 26, the
-  Radeon's graphics function took its interrupts by MSI through a verified
-  draw. Not yet run through this tool, and not on the audio function.
+  trust and leaves `trusted_msi` as it was. Verified on the hinge-side port
+  with a Radeon Pro WX 2100 (`amdgpu`, `amdgpu.ppfeaturemask=0xfff7bffb` —
+  PCIe DPM off) through `sl7-egpu`, leaving the audio function held.
 - **NVIDIA, compute only.** See `docs/nvidia.md` in the [sl7-egpu](https://github.com/fidecastro/sl7-egpu) repository.
 - **Sleep.** Detach before sleep: closing the lid while a GPU is still
   trusted tears down the tunnelled root complex during `PM_SUSPEND_PREPARE`,
   which hot-unplugs the GPU under a running desktop session. After wake the
   dock is unauthorised and nothing is trusted.
-- **Trackpad-side port.** Not yet run with a driver bound.
+- **Trackpad-side port.** Runs on legacy INTx at EL1 (`--no-msi`); verified
+  through `sl7-egpu` with a Tesla P4 (NVIDIA `580.196.11`, checked CUDA
+  transfer and busy-detach checks). Radeon on the trackpad side has not yet
+  been run.
 
 ## Without hardware
 

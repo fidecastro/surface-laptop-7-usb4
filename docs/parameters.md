@@ -23,7 +23,7 @@ it starts must be set before the dock is plugged in.
 | Parameter | Default | Meaning |
 | --- | --- | --- |
 | `allow_uncontained` | N | Start a tunnelled root that has no IOMMU. Every endpoint below it is then held: no driver, bus mastering off. Read when the root starts, so it can go back to N once the dock is authorised |
-| `trusted_msi` | N | Let a function trusted through the `trust` attribute use MSI. With N it is kept to INTx, the configuration a graphics card has been seen to work in. Read when a function is trusted |
+| `trusted_msi` | N | Let a function trusted through the `trust` attribute use MSI. With `N` it is kept to legacy INTx (required on the trackpad-side port at EL1); with `Y` it uses the hinge-side DesignWare MSI controller (verified with both `amdgpu` and `nvidia`). Read when a function is trusted |
 | `hold_test` | N, read-only | With the device-tree property `qcom,usb4-hold-test` on another PCI host, apply the same hold there. For tests in an emulator |
 
 ## Attributes of a tunnelled root without an IOMMU

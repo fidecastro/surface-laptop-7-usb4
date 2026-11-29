@@ -110,9 +110,8 @@ compliant card. It does not stop a hostile device.
 
 ## The hinge-side root's MSI target can be handed out as a DMA address
 
-Found by reading the source (Neon's audit, reviewed by Codex); nothing has
-been seen to go wrong, and nothing can at EL1, where no device below these
-roots does DMA.
+Found by source audit; nothing has been seen to go wrong, and nothing can at
+EL1, where devices behind these roots have no IOMMU DMA domain.
 
 The hinge-side root complex receives MSIs in the controller itself: the
 DesignWare core takes every memory write to one bus address for an interrupt
