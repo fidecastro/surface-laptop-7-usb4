@@ -81,7 +81,11 @@ The installer edits `/boot/limine.conf` and saves a dated backup alongside it. I
 - [birkskyum/yoga-slim7x-usb4](https://github.com/birkskyum/yoga-slim7x-usb4): the first USB4 bring-up on this router, on the Lenovo Yoga Slim 7x.
 - Jim Martin's Glymur USB4 stack in [omacom/omarchy-pkgs](https://github.com/omacom/omarchy-pkgs), which this work extends.
 - Konrad Dybcio's Hamoa USB4 PHY series.
-- Hardware bench bring-up, firmware-table analysis, and emulator verification across lifecycle revisions: OpenAI Codex. Driver integration and recorded hardware runs: Claude Fable 5.2. Every test ran on the author's own laptop.
+- **AI engineering & review team** (every hardware test ran on the author's own laptop):
+  - **Claude Fable 5.2** — driver integration, lifecycle architecture, kernel patch series, and recorded hardware runs.
+  - **OpenAI Codex** — hardware bench bring-up, firmware-table analysis, hardware validation, and emulator verification across lifecycle revisions.
+  - **Antigravity / Neon (Google Gemini)** — driver & safety audits (iMSI-RX IOVA overlap, teardown and MSI fixes), root-cause analysis, and documentation/communications.
+  - **Grok** — independent technical review and measurement/claim precision checks.
 
 ## Licence
 
