@@ -50,7 +50,9 @@ hinge-side port (2026-11-27, bench run on build `c31dd26`, the hold lifted
 by hand). The build after it adds a supported way to do that:
 `sudo scripts/sl7-egpu attach` binds the graphics function alone, and
 `sudo scripts/sl7-egpu detach` unbinds it and releases the dock; see
-[tests/egpu.md](tests/egpu.md). There is no IOMMU on this path, so a trusted
+[tests/egpu.md](tests/egpu.md). `attach --driver nvidia` does the same for an
+NVIDIA card used for compute with NVIDIA's own driver; see
+[docs/egpu-nvidia.md](docs/egpu-nvidia.md). There is no IOMMU on this path, so a trusted
 function can read and write all memory. That build has not run on the laptop
 yet; it also carries an untested fix for a completion timeout logged when a
 dock is deauthorised, and Nouveau as a module.

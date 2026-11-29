@@ -50,10 +50,20 @@ your work first, and never unplug the dock while a function is trusted.
 
 - **No driver for the card.** Trust a function whose module is not
   installed: the write fails, the function is held again.
-- **MSI.** Set `trusted_msi` to `Y` before step 3. Untested; the audio
-  function timed out with MSI before the interrupt mask was corrected.
+- **MSI.** `sudo scripts/sl7-egpu attach --msi` allows MSI for that one
+  trust and leaves `trusted_msi` as it was. On the bench, with build 26, the
+  Radeon's graphics function took its interrupts by MSI through a verified
+  draw. Not yet run through this tool, and not on the audio function.
+- **NVIDIA, compute only.** See `docs/egpu-nvidia.md`.
 - **Sleep.** Detach before sleep: closing the lid while a GPU is still
   trusted tears down the tunnelled root complex during `PM_SUSPEND_PREPARE`,
   which hot-unplugs the GPU under a running desktop session. After wake the
   dock is unauthorised and nothing is trusted.
 - **Trackpad-side port.** Not yet run with a driver bound.
+
+## Without hardware
+
+`tests/sl7-egpu-fixtures` runs the tool against a simulated sysfs and a
+stand-in for the kernel: the Radeon path, the NVIDIA path, a driver that is
+missing, a competing driver, a compute client with no DRM node, and the
+rollback of a failed attach. It needs neither root nor a dock.
