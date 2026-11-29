@@ -34,9 +34,10 @@ that root runs, and are what `scripts/sl7-egpu` uses.
 
 | Attribute | Access | Meaning |
 | --- | --- | --- |
-| `trust` | write, root | The name of one held function below this root, such as `0000:03:00.0`. Lifts the hold of that function alone and binds its driver. If no driver binds, the function is held again and the write fails. Other functions of the same card stay held |
+| `trust` | write, root | The name of one held function below this root, such as `0000:03:00.0`, optionally followed by a PCI driver's name, such as `0000:03:00.0 nvidia`. Lifts the hold of that function alone and binds a driver. With the function alone, the first registered driver that matches binds. With a driver's name, that driver binds or none does: no other driver can probe the function, and it stays reserved for that driver until it is distrusted. The named driver must be registered (`ENOENT` if not) and must list the function in its own ID table (`ENXIO` if not; IDs added at run time do not count). If no driver binds, the function is held again and the write fails. Other functions of the same card stay held |
 | `distrust` | write, root | The name of a trusted function. Unbinds its driver with the link up, switches bus mastering off and holds it again |
 | `trusted` | read | The functions trusted now, one per line |
+| `trust_forms` | read | What `trust` accepts, one form a line: `function`, and `function driver` on a kernel that takes a driver's name. Absent on kernels before patch 0024 |
 
 Trust ends when the function is removed, by a deauthorisation, an unplug or
 system sleep. What appears afterwards starts held.
