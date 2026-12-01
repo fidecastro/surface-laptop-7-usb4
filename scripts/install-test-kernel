@@ -13,8 +13,9 @@
 #   install-test-kernel --remove
 #
 # <out dir> is what build-test-kernel left; <router firmware> is the USB4
-# router image extracted from the laptop's own Windows driver package (not in
-# this repository). Overlays are merged into the device tree, for a machine
+# router image, qcom/x1e80100/usb4.bin in linux-firmware (not in this
+# repository; the copy in the laptop's Windows driver package is the same
+# file). Overlays are merged into the device tree, for a machine
 # whose daily tree carries local additions.
 #
 # Needs systemd-ukify, dtc, binutils and b2sum. Limine with unified kernel
