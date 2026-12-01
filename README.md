@@ -13,7 +13,7 @@ Measured on a 15-inch Surface Laptop 7 (`X1E-80-100`, retail Surface UEFI `175.3
 | Capability | Hinge-side port | Trackpad-side port |
 | --- | --- | --- |
 | USB4 router start, dock discovery, USB 2 & USB 3 tunnel (no parameters needed) | **Works** | **Works** |
-| Freshly plugged dock stays connected (`0/20` drops across both ports; USB 3 up in ~0.96 s) | **Works** | **Works** |
+| Freshly plugged dock stays connected (`0/20` drops across both ports; USB 3 up in ~1.2 s) | **Works** | **Works** |
 | PCIe and USB 3 tunnels running together, clean unplug back to native USB 3 | **Works** | **Works** |
 | System sleep and wake with a dock attached (USB 3 returns automatically; PCIe requires re-authorizing) | **Works** | **Works** |
 | Reboot with a dock attached | **Works** | Not yet run |

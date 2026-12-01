@@ -192,8 +192,13 @@ unknown. Device routers are still scanned.
 
 Confirmed on a kernel built with the patch: 20 fresh plugs over both ports,
 none dropped, the host router's ports not scanned and the dock's retimer
-still found. Without the 1.5 s the scan took, USB 3 through the dock is up
-0.96 s after the dock is found instead of 2.45 s.
+still found.
+
+The time saved is small. An earlier version of this page gave 0.96 s from
+the dock being found to USB 3 through it being up, against 2.45 s before.
+That did not reproduce: measured again, the median was 1.22 s with the patch
+(7.3.6-16 build, 7 arrivals, none dropped) and 1.36 s without it. The patch
+is justified by the drops it removes, not by speed.
 
 Not established: which sideband operation is the trigger, and whether the
 host router, the on-board retimer or the dock's own retimer (also a PS8830)
